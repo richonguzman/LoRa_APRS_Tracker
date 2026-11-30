@@ -10,7 +10,8 @@
 			"status": "",
 			"smartBeaconActive": true,
 			"smartBeaconSetting": 0,
-			"profileLabel": ""
+			"profileLabel": "",
+			"ambiguityLevel": 0
 		},
 		{
 			"callsign": "NOCALL-7",
@@ -22,7 +23,8 @@
 			"status": "",
 			"smartBeaconActive": true,
 			"smartBeaconSetting": 2,
-			"profileLabel": ""
+			"profileLabel": "",
+			"ambiguityLevel": 0
 		},
 		{
 			"callsign": "NOCALL-7",
@@ -34,7 +36,8 @@
 			"status": "",
 			"smartBeaconActive": true,
 			"smartBeaconSetting": 1,
-			"profileLabel": ""
+			"profileLabel": "",
+			"ambiguityLevel": 0
 		}
 	],
 	"display": {

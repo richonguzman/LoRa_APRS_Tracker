@@ -55,6 +55,7 @@ bool Configuration::writeFile() {
             data["beacons"][i]["gpsEcoMode"]            = beacons[i].gpsEcoMode;
             data["beacons"][i]["profileLabel"]          = beacons[i].profileLabel;
             data["beacons"][i]["status"]                = beacons[i].status;
+            data["beacons"][i]["ambiguityLevel"]        = beacons[i].ambiguityLevel;
         }
 
         data["display"]["ecoMode"]                  = display.ecoMode;
@@ -156,6 +157,18 @@ bool Configuration::readFile() {
         for (int i = 0; i < BeaconsArray.size(); i++) {
             Beacon bcn;
 
+            if (BeaconsArray[i]["callsign"].isNull() ||
+                BeaconsArray[i]["symbol"].isNull() ||
+                BeaconsArray[i]["overlay"].isNull() ||
+                BeaconsArray[i]["micE"].isNull() ||
+                BeaconsArray[i]["comment"].isNull() ||
+                BeaconsArray[i]["status"].isNull() ||
+                BeaconsArray[i]["smartBeaconActive"].isNull() ||
+                BeaconsArray[i]["smartBeaconSetting"].isNull() ||
+                BeaconsArray[i]["gpsEcoMode"].isNull() ||
+                BeaconsArray[i]["profileLabel"].isNull() ||
+                BeaconsArray[i]["ambiguityLevel"].isNull()) needsRewrite = true;
+
             bcn.callsign                = BeaconsArray[i]["callsign"] | "NOCALL-7";
             bcn.callsign.trim();
             bcn.callsign.replace(" ", "");
@@ -169,6 +182,7 @@ bool Configuration::readFile() {
             bcn.smartBeaconSetting      = BeaconsArray[i]["smartBeaconSetting"] | 0;
             bcn.gpsEcoMode              = BeaconsArray[i]["gpsEcoMode"] | false;
             bcn.profileLabel            = BeaconsArray[i]["profileLabel"] | "";
+            bcn.ambiguityLevel          = BeaconsArray[i]["ambiguityLevel"] | 0;
             beacons.push_back(bcn);
         }
 
@@ -325,6 +339,7 @@ void Configuration::setDefaultValues() {
         beacon.gpsEcoMode           = false;
         beacon.profileLabel         = "";
         beacon.status               = "";
+        beacon.ambiguityLevel       = 0;
         beacons.push_back(beacon);
     }
 

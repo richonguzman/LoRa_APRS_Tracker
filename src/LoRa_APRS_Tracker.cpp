@@ -70,8 +70,8 @@ ____________________________________________________________________*/
 #endif
 
 
-String      versionDate             = "2026-11-26";
-String      versionNumber           = "4.0.2";
+String      versionDate             = "2026-11-30";
+String      versionNumber           = "4.0.3";
 Configuration                       Config;
 HardwareSerial                      gpsSerial(1);
 TinyGPSPlus                         gps;

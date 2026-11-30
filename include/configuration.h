@@ -42,6 +42,7 @@ public:
     bool    gpsEcoMode;
     String  profileLabel;
     String  status;
+    int     ambiguityLevel;
 };
 
 class Display {

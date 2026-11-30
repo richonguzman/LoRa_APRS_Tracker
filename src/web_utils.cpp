@@ -164,6 +164,7 @@ namespace WEB_Utils {
                 Config.beacons[i].smartBeaconActive = false;
             }
             Config.beacons[i].smartBeaconSetting    = request->getParam("beacons." + String(i) + ".smartBeaconSetting", true)->value().toInt();
+            Config.beacons[i].ambiguityLevel        = getParamIntSafe("beacons." + String(i) + ".ambiguityLevel", Config.beacons[i].ambiguityLevel);
         }
 
         //  Station Config

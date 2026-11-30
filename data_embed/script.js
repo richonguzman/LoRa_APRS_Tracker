@@ -156,6 +156,15 @@ function loadSettings(settings) {
                             <option value="2" ${beacons.smartBeaconSetting == 2 ? 'selected' : ''}>Car/Motorcycle (Fast Speed)</option>
                         </select>
                     </div>
+                    <div class="col-12 col-md-6">
+                        <label for="beacons.${index}.ambiguityLevel" class="form-label"><small>APRS Position Ambiguity</small></label>
+                        <select name="beacons.${index}.ambiguityLevel" id="beacons.${index}.ambiguityLevel" class="form-control">
+                            <option value="0" ${!beacons.ambiguityLevel ? 'selected' : ''}>No Ambiguity</option>
+                            <option value="1" ${beacons.ambiguityLevel == 1 ? 'selected' : ''}>~110 m forced Ambiguity</option>
+                            <option value="2" ${beacons.ambiguityLevel == 2 ? 'selected' : ''}>~1.1 km forced Ambiguity</option>
+                            <option value="3" ${beacons.ambiguityLevel == 3 ? 'selected' : ''}>~11 km forced Ambiguity</option>
+                        </select>
+                    </div>
                 </div>
                 <div class="row g-2">
                     <div class="form-floating col-12 col-sm-6">
