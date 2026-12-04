@@ -32,6 +32,7 @@ struct ReceivedLoRaPacket {
 namespace LoRa_Utils {
 
     void setFlag();
+    bool hasPendingOperation();
     int  validPower(int requested);
     void changeFreq();
     void setup();

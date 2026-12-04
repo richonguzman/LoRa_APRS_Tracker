@@ -284,4 +284,8 @@ void loop() {
             refreshDisplayTime = millis();
         }
     }
+
+    if (!LoRa_Utils::hasPendingOperation() && !sendUpdate && (!gpsIsActive || gpsSerial.available() == 0)) {
+        delay(5);
+    }
 }
