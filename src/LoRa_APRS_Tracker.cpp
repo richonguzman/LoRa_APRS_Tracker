@@ -285,7 +285,7 @@ void loop() {
         }
     }
 
-    if (!LoRa_Utils::hasPendingOperation() && !sendUpdate && (!gpsIsActive || gpsSerial.available() == 0)) {
+    if (!LoRa_Utils::hasPendingOperation() && (!gpsIsActive || gpsSerial.available() == 0)) {
         delay(5);
     }
 }

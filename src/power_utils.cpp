@@ -165,6 +165,7 @@ namespace POWER_Utils {
     }
 
     void activateGPS() {
+        if (disableGPS) return;
         #ifdef HAS_AXP192
             PMU.setLDO3Voltage(3300);
             PMU.enableLDO3();
