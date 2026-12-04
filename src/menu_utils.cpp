@@ -53,6 +53,7 @@ extern bool                 digipeaterActive;
 extern bool                 sosActive;
 extern bool                 bluetoothActive;
 extern bool                 displayEcoMode;
+extern bool                 displayState;
 extern bool                 screenBrightness;
 extern bool                 disableGPS;
 extern bool                 showHumanHeading;
@@ -128,6 +129,25 @@ namespace MENU_Utils {
     }
 
     void showOnScreen() {
+        if (!displayState && menuDisplay == 0) {
+            #ifdef HAS_AXP2101
+                if (batteryConnected) {
+                    int battPct = POWER_Utils::getBatteryInfoCurrent().toInt();
+                    if (Config.notification.lowBatteryBeep && !POWER_Utils::isCharging() && battPct < lowBatteryPercent) {
+                        lowBatteryPercent = battPct;
+                        NOTIFICATION_Utils::lowBatteryBeep();
+                        if (battPct < 6) {
+                            NOTIFICATION_Utils::lowBatteryBeep();
+                        }
+                    }
+                    if (POWER_Utils::isCharging()) {
+                        lowBatteryPercent = 21;
+                    }
+                }
+            #endif
+            return;
+        }
+
         String lastLine;
         uint32_t lastMenuTime = millis() - menuTime;
         if (!(menuDisplay==0) && !(menuDisplay==400) && !(menuDisplay==410) && !(menuDisplay==300) && !(menuDisplay>=500 && menuDisplay<=5100) && lastMenuTime > 30*1000) {

@@ -17,6 +17,10 @@
  */
 
 #include <SPI.h>
+#if defined(TTGO_T_BEAM_1W)
+    #include <driver/gpio.h>
+    #include <driver/rtc_io.h>
+#endif
 #include "notification_utils.h"
 #include "configuration.h"
 #include "battery_utils.h"
@@ -178,6 +182,9 @@ namespace POWER_Utils {
         #ifdef HELTEC_WIRELESS_TRACKER
             vext_ctrl_ON();
         #endif
+        #if defined(TTGO_T_BEAM_1W)
+            digitalWrite(GPS_WAKEUP, HIGH);
+        #endif
         gpsIsActive = true;
     }
 
@@ -195,6 +202,9 @@ namespace POWER_Utils {
         #endif
         #ifdef HELTEC_WIRELESS_TRACKER
             vext_ctrl_OFF();
+        #endif
+        #if defined(TTGO_T_BEAM_1W)
+            digitalWrite(GPS_WAKEUP, LOW);
         #endif
         gpsIsActive = false;
     }
@@ -408,6 +418,22 @@ namespace POWER_Utils {
             pinMode(BATTERY_PIN, INPUT);
         #endif
 
+        #if defined(TTGO_T_BEAM_1W)
+            gpio_deep_sleep_hold_dis();
+            gpio_hold_dis((gpio_num_t)FAN_CTRL_PIN);
+            gpio_hold_dis((gpio_num_t)RADIO_VCC_PIN);
+            gpio_hold_dis((gpio_num_t)RADIO_RXEN);
+            gpio_hold_dis((gpio_num_t)GPS_WAKEUP);
+            rtc_gpio_deinit((gpio_num_t)BUTTON_PIN);
+
+            pinMode(GPS_WAKEUP, OUTPUT);
+            if (disableGPS) {
+                deactivateGPS();
+            } else {
+                activateGPS();
+            }
+        #endif
+
         #ifdef VEXT_CTRL
             pinMode(VEXT_CTRL,OUTPUT);
             vext_ctrl_ON();
@@ -476,11 +502,29 @@ namespace POWER_Utils {
                 digitalWrite(BOARD_POWERON, LOW);
             #endif
 
+            displayToggle(false);
+            LoRa_Utils::sleepRadio();
+
             #if defined(TTGO_T_BEAM_1W)
                 digitalWrite(FAN_CTRL_PIN, LOW);
-            #endif
+                digitalWrite(RADIO_RXEN, LOW);
+                digitalWrite(RADIO_VCC_PIN, LOW);
+                deactivateGPS();
 
-            LoRa_Utils::sleepRadio();
+                gpio_hold_en((gpio_num_t)FAN_CTRL_PIN);
+                gpio_hold_en((gpio_num_t)RADIO_RXEN);
+                gpio_hold_en((gpio_num_t)RADIO_VCC_PIN);
+                gpio_hold_en((gpio_num_t)GPS_WAKEUP);
+                gpio_deep_sleep_hold_en();
+
+                uint32_t waitReleaseStart = millis();
+                while (digitalRead(BUTTON_PIN) == LOW && (millis() - waitReleaseStart) < 5000) {
+                    delay(10);
+                }
+                rtc_gpio_pullup_en((gpio_num_t)BUTTON_PIN);
+                rtc_gpio_pulldown_dis((gpio_num_t)BUTTON_PIN);
+                esp_sleep_enable_ext0_wakeup((gpio_num_t)BUTTON_PIN, 0);
+            #endif
 
             long DEEP_SLEEP_TIME_SEC = 1296000; // 15 days
             esp_sleep_enable_timer_wakeup(1000000ULL * DEEP_SLEEP_TIME_SEC);

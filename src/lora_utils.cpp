@@ -32,8 +32,8 @@ extern LoraType         *currentLoRaType;
 extern uint8_t          loraIndex;
 extern int              loraIndexSize;
 
-bool operationDone   = true;
-bool transmitFlag    = true;
+volatile bool operationDone = true;
+bool transmitFlag           = true;
 
 #define DIFS_SLOTS      2       // Number of secuential CAD slots to consider a free channel to Tx
 int     backoffMax      = 4;    // Max Backoff value (number of CAD slots to wait before Tx)
@@ -76,8 +76,12 @@ bool cadNoticeShown = false;
 
 namespace LoRa_Utils {
 
-    void setFlag(void) {
+    void IRAM_ATTR setFlag(void) {
         operationDone = true;
+    }
+
+    bool hasPendingOperation() {
+        return operationDone;
     }
 
     int validPower(int requested) {

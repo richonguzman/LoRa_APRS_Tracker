@@ -86,6 +86,8 @@ extern Configuration    Config;
 extern Beacon           *currentBeacon;
 extern int              menuDisplay;
 extern bool             bluetoothConnected;
+extern bool             displayState;
+extern uint32_t         refreshDisplayTime;
 
 const char* symbolArray[]     = { "[", ">", "j", "b", "<", "s", "u", "R", "v", "(", ";", "-", "k",
                                 "C", "a", "Y", "O", "'", "=", "y", "U", "p", "_", ")"};
@@ -294,6 +296,8 @@ void displaySetup() {
 }
 
 void displayToggle(bool toggle) {
+    bool waking = toggle && !displayState;
+    displayState = toggle;
     if (toggle) {
         #ifdef HAS_TFT
             analogWrite(TFT_BL, screenBrightness);
@@ -304,6 +308,7 @@ void displayToggle(bool toggle) {
                 display.oled_command(SH110X_DISPLAYON);
             #endif
         #endif
+        if (waking) refreshDisplayTime = 0;     // redraw immediately on wake from eco mode
     } else {
         #ifdef HAS_TFT
             analogWrite(TFT_BL, 0);

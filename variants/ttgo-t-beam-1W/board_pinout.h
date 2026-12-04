@@ -43,6 +43,7 @@
     #define OLED_RST            -1
 
     //  GPS
+    #define HAS_GPS_CTRL
     #define GPS_RX              6
     #define GPS_TX              5
     #define GPS_PPS             7

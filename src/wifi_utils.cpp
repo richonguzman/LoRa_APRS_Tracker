@@ -63,6 +63,7 @@ namespace WIFI_Utils {
                         ESP.restart();
                     }
                 }
+                delay(100);
             }
         } else {
             WiFi.mode(WIFI_OFF);
