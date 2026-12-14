@@ -58,7 +58,6 @@
 
 extern  Configuration                   Config;
 extern  logging::Logger                 logger;
-extern  bool                            transmitFlag;
 extern  bool                            gpsIsActive;
 
 bool    pmuInterrupt;

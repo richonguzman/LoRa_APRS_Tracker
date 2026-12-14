@@ -69,8 +69,6 @@ extern bool             gpsIsActive;
 extern bool             sendStartTelemetry;
 extern uint8_t          keyboardAddress;
 
-extern std::vector<String>  outputMessagesBuffer;
-
 bool        keyboardConnected       = false;
 bool        keyDetected             = false;
 uint32_t    keyboardTime            = millis();

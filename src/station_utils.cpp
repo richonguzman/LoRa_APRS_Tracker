@@ -56,7 +56,6 @@ extern bool                 miceActive;
 extern bool                 smartBeaconActive;
 extern bool                 winlinkCommentState;
 
-extern int                  wxModuleType;
 extern bool                 wxModuleFound;
 extern bool                 gpsIsActive;
 extern bool                 gpsShouldSleep;

@@ -56,8 +56,6 @@ extern uint32_t             wxRequestTime;
 
 extern APRSPacket           lastReceivedPacket;
 
-extern bool                 SleepModeActive;
-
 String  lastMessageSaved        = "";
 int     numAPRSMessages         = 0;
 int     numWLNKMessages         = 0;

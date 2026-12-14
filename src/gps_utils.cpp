@@ -53,7 +53,6 @@ extern logging::Logger      logger;
 extern bool                 sendUpdate;
 extern bool		            sendStandingUpdate;
 
-extern uint32_t             lastTxTime;
 extern uint32_t             txInterval;
 extern double               lastTxLat;
 extern double               lastTxLng;

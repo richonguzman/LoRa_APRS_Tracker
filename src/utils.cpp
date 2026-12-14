@@ -36,7 +36,6 @@ extern bool                     displayEcoMode;
 extern uint32_t                 displayTime;
 extern bool                     displayState;
 extern int                      menuDisplay;
-extern String                   versionDate;
 extern bool                     flashlight;
 
 extern bool                     statusUpdate;
