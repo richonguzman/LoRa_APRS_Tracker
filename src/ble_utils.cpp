@@ -22,6 +22,7 @@
 #include "kiss_utils.h"
 #include "ble_utils.h"
 #include "display.h"
+#include "utils.h"
 #include "logger.h"
 
 #define BLE_CHUNK_SIZE  512
@@ -174,6 +175,7 @@ namespace BLE_Utils {
         if (!shouldSendBLEtoLoRa) return;
 
         logger.log(logging::LoggerLevel::LOGGER_LEVEL_DEBUG, "BLE Tx", "%s", BLEToLoRaPacket.c_str());
+        Utils::wakeDisplay();
         displayShow("BLE Tx >>", "", BLEToLoRaPacket, 1000);
         LoRa_Utils::sendNewPacket(BLEToLoRaPacket);
         BLEToLoRaPacket = "";
@@ -212,6 +214,7 @@ namespace BLE_Utils {
     void sendToPhone(const String& packet) {
         if (!packet.isEmpty() && bluetoothConnected) {
             logger.log(logging::LoggerLevel::LOGGER_LEVEL_DEBUG, "BLE Rx", "%s", packet.c_str());
+            Utils::wakeDisplay();
             String receivedPacketString = "";
             for (int i = 0; i < packet.length(); i++) receivedPacketString += packet[i];
             txToPhoneOverBLE(receivedPacketString);

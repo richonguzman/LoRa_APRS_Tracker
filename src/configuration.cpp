@@ -60,6 +60,7 @@ bool Configuration::writeFile() {
 
         data["display"]["ecoMode"]                  = display.ecoMode;
         data["display"]["timeout"]                  = display.timeout;
+        data["display"]["wakeOnPacket"]             = display.wakeOnPacket;
         data["display"]["turn180"]                  = display.turn180;
         data["display"]["showSymbol"]               = display.showSymbol;
 
@@ -188,10 +189,12 @@ bool Configuration::readFile() {
 
         if (data["display"]["ecoMode"].isNull() ||
             data["display"]["timeout"].isNull() ||
+            data["display"]["wakeOnPacket"].isNull() ||
             data["display"]["turn180"].isNull() ||
             data["display"]["showSymbol"].isNull()) needsRewrite = true;
         display.ecoMode                 = data["display"]["ecoMode"] | false;
         display.timeout                 = data["display"]["timeout"] | 4;
+        display.wakeOnPacket            = data["display"]["wakeOnPacket"] | false;
         display.turn180                 = data["display"]["turn180"] | false;
         display.showSymbol              = data["display"]["showSymbol"] | true;
 
@@ -345,6 +348,7 @@ void Configuration::setDefaultValues() {
 
     display.ecoMode                 = false;
     display.timeout                 = 4;
+    display.wakeOnPacket            = false;
     display.turn180                 = false;
     display.showSymbol              = true;
 

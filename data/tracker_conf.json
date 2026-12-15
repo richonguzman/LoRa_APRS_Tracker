@@ -44,6 +44,7 @@
 		"showSymbol": true,
 		"ecoMode": false,
 		"timeout": 4,
+		"wakeOnPacket": false,
 		"turn180" : false
     },
 	"battery": {

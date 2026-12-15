@@ -137,6 +137,13 @@ namespace Utils {
         }
     }
 
+    void wakeDisplay() {                                            // wake screen on Rx/Tx packets (EcoMode + wakeOnPacket only)
+        if (!displayEcoMode || !Config.display.wakeOnPacket) return;
+        displayToggle(true);
+        displayTime     = millis();
+        displayState    = true;
+    }
+
     String getSmartBeaconState() {
         if (currentBeacon->smartBeaconActive) return "On";
         return "Off";

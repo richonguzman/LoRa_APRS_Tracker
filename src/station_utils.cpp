@@ -30,6 +30,7 @@
 #include "ble_utils.h"
 #include "wx_utils.h"
 #include "display.h"
+#include "utils.h"
 #include "logger.h"
 
 extern Configuration        Config;
@@ -254,6 +255,7 @@ namespace STATION_Utils {
             packet += "**LowVoltagePowerOff**";
         }
 
+        Utils::wakeDisplay();
         displayShow("<<< TX >>>", "", packet, 100);
         LoRa_Utils::sendNewPacket(packet);
 

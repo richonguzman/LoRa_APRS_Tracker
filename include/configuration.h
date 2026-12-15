@@ -50,6 +50,7 @@ public:
     bool    showSymbol;
     bool    ecoMode;
     int     timeout;
+    bool    wakeOnPacket;
     bool    turn180;
 };
 

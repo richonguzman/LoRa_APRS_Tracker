@@ -23,6 +23,7 @@
 #include "lora_utils.h"
 #include "kiss_utils.h"
 #include "display.h"
+#include "utils.h"
 #include "logger.h"
 
 
@@ -122,6 +123,7 @@ namespace BLUETOOTH_Utils {
     void sendToLoRa() {
         if (!shouldSendToLoRa) return;
         logger.log(logging::LoggerLevel::LOGGER_LEVEL_DEBUG, "BT TX", "%s", serialReceived.c_str());
+        Utils::wakeDisplay();
         displayShow("BT Tx >>", "", serialReceived, 1000);
         LoRa_Utils::sendNewPacket(serialReceived);
         shouldSendToLoRa = false;
@@ -129,6 +131,7 @@ namespace BLUETOOTH_Utils {
 
     void sendToPhone(const String& packet) {
         if (!packet.isEmpty()) {
+            Utils::wakeDisplay();
             if (useKiss) {
                 logger.log(logging::LoggerLevel::LOGGER_LEVEL_DEBUG, "BT RX Kiss", "%s", serialReceived.c_str());
                 SerialBT.print(KISS_Utils::encodeKISS(packet));

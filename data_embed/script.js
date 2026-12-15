@@ -207,9 +207,11 @@ function loadSettings(settings) {
     document.getElementById("display.ecoMode").checked                  = settings.display.ecoMode;
     document.getElementById("display.turn180").checked                  = settings.display.turn180;
     document.getElementById("display.timeout").value                    = settings.display.timeout;
+    document.getElementById("display.wakeOnPacket").checked             = settings.display.wakeOnPacket;
     document.getElementById("display.showSymbol").checked               = settings.display.showSymbol;
     DisplayEcoModeCheckbox.checked  = settings.display.ecoMode;
     DisplayTimeout.disabled         = !DisplayEcoModeCheckbox.checked;
+    DisplayWakeOnPacket.disabled    = !DisplayEcoModeCheckbox.checked;
 
     // BLUETOOTH
     document.getElementById("bluetooth.active").checked                 = settings.bluetooth.active;
@@ -424,8 +426,10 @@ document.getElementById('reboot').addEventListener('click', function (e) {
 // Display Switches
 const DisplayEcoModeCheckbox    = document.querySelector('input[name="display.ecoMode"]');
 const DisplayTimeout            = document.querySelector('input[name="display.timeout"]');
+const DisplayWakeOnPacket       = document.querySelector('input[name="display.wakeOnPacket"]');
 DisplayEcoModeCheckbox.addEventListener("change", function () {
     DisplayTimeout.disabled     = !this.checked;
+    DisplayWakeOnPacket.disabled = !this.checked;
 });
 
 // Bluetooth Switches

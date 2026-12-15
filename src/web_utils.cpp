@@ -184,6 +184,7 @@ namespace WEB_Utils {
         if (Config.display.ecoMode) {
             Config.display.timeout              = getParamIntSafe("display.timeout", Config.display.timeout);
         }
+        Config.display.wakeOnPacket             = request->hasParam("display.wakeOnPacket", true);
         Config.display.turn180                  = request->hasParam("display.turn180", true);
         Config.display.showSymbol               = request->hasParam("display.showSymbol", true);
 
