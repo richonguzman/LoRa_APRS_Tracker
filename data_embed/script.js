@@ -235,7 +235,7 @@ function loadSettings(settings) {
 
         loraElement.innerHTML = `
             <div class="col-1 px-1 mb-2 d-flex align-items-center">
-                <strong>${index + 1})</strong> <!-- Adding numbering here -->
+                <strong>F${index + 1}</strong> <!-- F = Frequency -->
             </div>
             <div class="form-floating col-6 col-md-3 px-1 mb-2">
                 <input 

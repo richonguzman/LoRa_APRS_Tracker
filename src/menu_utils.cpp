@@ -384,10 +384,10 @@ namespace MENU_Utils {
 
             case 210:   // 2.Configuration ---> Change Frequency
                 switch (loraIndex) {
-                    case 0: freqChangeWarning = "      EU --> PL"; break;
-                    case 1: freqChangeWarning = "      PL --> UK"; break;
-                    case 2: freqChangeWarning = "      UK --> US"; break;
-                    case 3: freqChangeWarning = "      US --> EU"; break;
+                    case 0: freqChangeWarning = "      F1 --> F2"; break;
+                    case 1: freqChangeWarning = "      F2 --> F3"; break;
+                    case 2: freqChangeWarning = "      F3 --> F4"; break;
+                    case 3: freqChangeWarning = "      F4 --> F1"; break;
                 }
                 displayShow("LORA FREQ>", "","   Confirm Change?", freqChangeWarning, "", "<Back         Select>");
                 break;
@@ -747,10 +747,10 @@ namespace MENU_Utils {
                         thirdRowMainMenu = String(Utils::getMaidenheadLocator(gps.location.lat(), gps.location.lng(), 8));
                         thirdRowMainMenu += " LoRa[";
                         switch (loraIndex) {
-                            case 0: thirdRowMainMenu += "Eu]"; break;
-                            case 1: thirdRowMainMenu += "PL]"; break;
-                            case 2: thirdRowMainMenu += "UK]"; break;
-                            case 3: thirdRowMainMenu += "US]"; break;
+                            case 0: thirdRowMainMenu += "F1]"; break;
+                            case 1: thirdRowMainMenu += "F2]"; break;
+                            case 2: thirdRowMainMenu += "F3]"; break;
+                            case 3: thirdRowMainMenu += "F4]"; break;
                         }
                     }
 

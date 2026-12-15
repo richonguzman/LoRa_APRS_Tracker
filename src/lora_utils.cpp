@@ -101,7 +101,7 @@ namespace LoRa_Utils {
         }
     #endif
 
-    void setPower(int requested) {      // each LoRa type (EU/WORLD, POLAND, UK, US) has its own power
+    void setPower(int requested) {      // each LoRa type (F1, F2, F3, F4) has its own power
         int power = validPower(requested);
         if (power != requested) {
             logger.log(logging::LoggerLevel::LOGGER_LEVEL_WARN, "LoRa", "Power adjusted: %d -> %d", requested, power);
@@ -133,10 +133,10 @@ namespace LoRa_Utils {
 
         String loraCountryFreq;
         switch (loraIndex) {
-            case 0: loraCountryFreq = "EU/WORLD"; break;
-            case 1: loraCountryFreq = "POLAND"; break;
-            case 2: loraCountryFreq = "UK"; break;
-            case 3: loraCountryFreq = "US"; break;
+            case 0: loraCountryFreq = "F1"; break;
+            case 1: loraCountryFreq = "F2"; break;
+            case 2: loraCountryFreq = "F3"; break;
+            case 3: loraCountryFreq = "F4"; break;
         }
         String currentLoRainfo = "LoRa ";
         currentLoRainfo += loraCountryFreq;
