@@ -480,6 +480,7 @@ namespace POWER_Utils {
             #endif
 
             LoRa_Utils::sleepRadio();
+            displayToggle(false);       // boards without PMU: screen would keep the last frame (e.g. "<<< TX >>>") during deep sleep
 
             long DEEP_SLEEP_TIME_SEC = 1296000; // 15 days
             esp_sleep_enable_timer_wakeup(1000000ULL * DEEP_SLEEP_TIME_SEC);
