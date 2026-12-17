@@ -1,4 +1,4 @@
-/* Copyright (C) 2026 Ricardo Guzman - CA2RXU
+/* Copyright (C) 2026 Ricardo Guzman - CE2RXU
  *
  * This file is part of LoRa APRS Tracker.
  *
@@ -421,7 +421,7 @@ namespace KEYBOARD_Utils {
 
         else if (menuDisplay == 30) {
             logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "Loop", "%s", "wrl");
-            MSG_Utils::addToOutputBuffer(0, "CA2RXU-15", "wrl");
+            MSG_Utils::addToOutputBuffer(0, "CE2RXU-15", "wrl");
             #ifdef HAS_JOYSTICK
                 menuDisplay = 3;
             #endif
