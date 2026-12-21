@@ -23,6 +23,9 @@
 #include "web_utils.h"
 #include "display.h"
 #include "utils.h"
+#ifdef TDECK_UI
+#include "tdeck_ui/tdui_bridge.h"
+#endif
 
 extern Configuration               Config;
 
@@ -259,6 +262,10 @@ namespace WEB_Utils {
             Config.ptt.postDelay                = getParamIntSafe("ptt.postDelay", Config.ptt.postDelay);
         }
 
+        #ifdef TDECK_UI
+            TDUI_Bridge::lockPins();       // T-Deck Plus UI build: pin-driving options always stay off
+        #endif
+
         bool saveSuccess = Config.writeFile();
 
         if (saveSuccess) {
@@ -309,6 +316,12 @@ namespace WEB_Utils {
         request->send(response);
     }
 
+    #ifdef TDECK_UI
+    void handleLockScript(AsyncWebServerRequest *request) {
+        request->send(200, "text/javascript", TDUI_Bridge::webLockScript());
+    }
+    #endif
+
     void handleBootstrapStyle(AsyncWebServerRequest *request) {
         AsyncWebServerResponse *response = request->beginResponse(200, "text/css", (const uint8_t*)web_bootstrap_css, web_bootstrap_css_len);
         response->addHeader("Content-Encoding", "gzip");
@@ -331,7 +344,12 @@ namespace WEB_Utils {
         server.on("/configuration.json", HTTP_POST, handleWriteConfiguration);
         server.on("/action", HTTP_POST, handleAction);
         server.on("/style.css", HTTP_GET, handleStyle);
+    #ifdef TDECK_UI
+        server.on("/script.js", HTTP_GET, handleLockScript);           // hides the pin settings, then loads upstream's script
+        server.on("/script-upstream.js", HTTP_GET, handleScript);
+    #else
         server.on("/script.js", HTTP_GET, handleScript);
+    #endif
         server.on("/bootstrap.css", HTTP_GET, handleBootstrapStyle);
         server.on("/bootstrap.js", HTTP_GET, handleBootstrapScript);
         server.on("/favicon.png", HTTP_GET, handleFavicon);

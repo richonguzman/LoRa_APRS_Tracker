@@ -68,6 +68,9 @@ ____________________________________________________________________*/
 #ifdef HAS_TOUCHSCREEN
 #include "touch_utils.h"
 #endif
+#ifdef TDECK_UI
+#include "tdeck_ui/tdui_bridge.h"
+#endif
 
 
 String      versionDate             = "2026-11-26";
@@ -133,6 +136,9 @@ void setup() {
 
     POWER_Utils::setup();
     displaySetup();
+    #ifdef TDECK_UI
+        TDUI_Bridge::begin();
+    #endif
     POWER_Utils::externalPinSetup();
     #ifdef FAN_CTRL_PIN
         THERMAL_Utils::setup();
@@ -183,6 +189,9 @@ void setup() {
     logger.log(logging::LoggerLevel::LOGGER_LEVEL_DEBUG, "Main", "Smart Beacon is: %s", Utils::getSmartBeaconState());
     logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "Main", "Setup Done!");
     menuDisplay = 0;
+    #ifdef TDECK_UI
+        TDUI_Bridge::setupDone();
+    #endif
     #ifdef RPC_MicroTracker
         pinMode(BUTTON_AP_PIN, INPUT);
         delay(50);
@@ -215,6 +224,9 @@ void loop() {
     #endif
     Utils::checkDisplayEcoMode();
 
+    #ifdef TDECK_UI
+        TDUI_Bridge::loop();       // the UI reads keyboard / trackball / touch itself
+    #else
     #ifdef BUTTON_PIN
         BUTTON_Utils::loop();
     #endif
@@ -225,10 +237,14 @@ void loop() {
     #ifdef HAS_TOUCHSCREEN
         TOUCH_Utils::loop();
     #endif
+    #endif
 
     ReceivedLoRaPacket packet = LoRa_Utils::receivePacket();
 
     MSG_Utils::checkReceivedMessage(packet);
+    #ifdef TDECK_UI
+        TDUI_Bridge::onPacket(packet);
+    #endif
     MSG_Utils::processOutputBuffer();
     MSG_Utils::clean15SegBuffer();
 
@@ -244,8 +260,10 @@ void loop() {
         }
     }
 
+    #ifndef TDECK_UI                   // no LEDs or torch on the T-Deck Plus: never touch those pins
     MSG_Utils::ledNotification();
     Utils::checkFlashlight();
+    #endif
     STATION_Utils::checkListenedStationsByTimeAndDelete();
 
     lastTx = millis() - lastTxTime;

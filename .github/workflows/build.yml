@@ -50,6 +50,11 @@ jobs:
                       flash_size: 8MB
                       flash_mode: dio
                       spiffs_offset: "0x310000"
+                    - name: ttgo_t_deck_plus_ui
+                      chip: esp32s3
+                      flash_size: 8MB
+                      flash_mode: dio
+                      spiffs_offset: "0x310000"
                     - name: ttgo-t-beam-v0_7
                       chip: esp32
                     - name: heltec_wireless_tracker
