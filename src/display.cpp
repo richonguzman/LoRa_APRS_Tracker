@@ -25,6 +25,9 @@
 #include "board_pinout.h"
 #include "display.h"
 #include "TimeLib.h"
+#ifdef TDECK_UI
+#include "tdeck_ui/tdui_bridge.h"
+#endif
 
 
 #ifdef HAS_TFT
@@ -294,6 +297,9 @@ void displaySetup() {
 }
 
 void displayToggle(bool toggle) {
+    #ifdef TDECK_UI
+        if (TDUI_Bridge::active()) return;     // the UI owns the backlight
+    #endif
     if (toggle) {
         #ifdef HAS_TFT
             analogWrite(TFT_BL, screenBrightness);
@@ -318,6 +324,9 @@ void displayToggle(bool toggle) {
 }
 
 void displayShow(const String& header, const String& line1, const String& line2, int wait) {
+    #ifdef TDECK_UI
+        if (TDUI_Bridge::active()) { TDUI_Bridge::upstreamText(header, line1, line2); return; }
+    #endif
     #ifdef HAS_TFT
         #if defined(TTGO_T_DECK_GPS) || defined(TTGO_T_DECK_PLUS)
             draw_T_DECK_Top();
@@ -422,6 +431,9 @@ void drawSymbol(int symbolIndex, bool bluetoothActive) {
 #endif
 
 void displayShow(const String& header, const String& line1, const String& line2, const String& line3, const String& line4, const String& line5, int wait) {
+    #ifdef TDECK_UI
+        if (TDUI_Bridge::active()) { TDUI_Bridge::upstreamText(header, line1 + " " + line2, line3 + " " + line4 + " " + line5); return; }
+    #endif
     #ifdef HAS_TFT
         #if defined(TTGO_T_DECK_GPS) || defined(TTGO_T_DECK_PLUS)
             draw_T_DECK_Top();
@@ -562,6 +574,9 @@ void displayShow(const String& header, const String& line1, const String& line2,
 }
 
 void startupScreen(uint8_t index, const String& version) {
+    #ifdef TDECK_UI
+        if (TDUI_Bridge::active()) return;     // the UI shows its own boot screen
+    #endif
     String workingFreq = "    LoRa Freq [";
     switch (index) {
         case 0: workingFreq += "EU]"; break;

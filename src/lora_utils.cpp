@@ -25,6 +25,9 @@
 #include "board_pinout.h"
 #include "lora_utils.h"
 #include "display.h"
+#ifdef TDECK_UI
+#include "tdeck_ui/tdui_bridge.h"
+#endif
 
 extern logging::Logger  logger;
 extern Configuration    Config;
@@ -315,7 +318,13 @@ namespace LoRa_Utils {
         #ifdef FAN_CTRL_PIN
             THERMAL_Utils::onTxStart();
         #endif
+        #ifdef TDECK_UI
+            TDUI_Bridge::onTx(true, newPacket);       // TX light on the UI
+        #endif
         int state = radio.transmit("\x3c\xff\x01" + newPacket);
+        #ifdef TDECK_UI
+            TDUI_Bridge::onTx(false, newPacket);
+        #endif
         #ifdef FAN_CTRL_PIN
             THERMAL_Utils::onTxEnd();
         #endif
