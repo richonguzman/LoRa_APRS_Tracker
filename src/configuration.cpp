@@ -25,6 +25,56 @@
 
 extern logging::Logger logger;
 
+
+void addDefaultBeacons(std::vector<Beacon>& beacons) {
+    for (int i = 0; i < 3; i++) {
+        Beacon beacon;
+        beacon.callsign             = "NOCALL-7";
+        beacon.symbol               = "[";
+        beacon.overlay              = "/";
+        beacon.micE                 = "";
+        beacon.comment              = "";
+        beacon.smartBeaconActive    = true;
+        beacon.smartBeaconSetting   = 0;
+        beacon.gpsEcoMode           = false;
+        beacon.profileLabel         = "";
+        beacon.status               = "";
+        beacon.ambiguityLevel       = 0;
+        beacons.push_back(beacon);
+    }
+}
+
+void addDefaultLoraTypes(std::vector<LoraType>& loraTypes) {
+    for (int j = 0; j < 4; j++) {
+        LoraType loraType;
+        switch (j) {
+            case 0:
+                loraType.frequency           = 433775000;
+                loraType.spreadingFactor     = 12;
+                loraType.codingRate4         = 5;
+                break;
+            case 1:
+                loraType.frequency           = 434855000;
+                loraType.spreadingFactor     = 9;
+                loraType.codingRate4         = 7;
+                break;
+            case 2:
+                loraType.frequency           = 439912500;
+                loraType.spreadingFactor     = 12;
+                loraType.codingRate4         = 5;
+                break;
+            case 3:
+                loraType.frequency           = 915000000;
+                loraType.spreadingFactor     = 12;
+                loraType.codingRate4         = 5;
+                break;
+        }
+        loraType.signalBandwidth    = 125000;
+        loraType.power              = 20;
+        loraTypes.push_back(loraType);
+    }
+}
+
 bool Configuration::writeFile() {
 
     Serial.println("Saving config..");
@@ -129,7 +179,12 @@ bool Configuration::writeFile() {
 
         serializeJson(data, configFile);
         configFile.close();
-        return true;
+
+        File savedFile = SPIFFS.open("/tracker_conf.json", "r");       // with the flash full or damaged nothing fails until here
+        bool saved = savedFile && savedFile.size() == measureJson(data);
+        if (savedFile) savedFile.close();
+        if (!saved) Serial.println("Error: config was not completely saved");
+        return saved;
     } catch (...) {
         Serial.println("Error: Exception occurred while saving config");
         configFile.close();
@@ -312,11 +367,23 @@ bool Configuration::readFile() {
 
         configFile.close();
 
+        if (beacons.empty()) {              // damaged file: these lists can never be empty
+            addDefaultBeacons(beacons);
+            needsRewrite = true;
+        }
+        if (loraTypes.empty()) {
+            addDefaultLoraTypes(loraTypes);
+            needsRewrite = true;
+        }
+
         if (needsRewrite) {
             Serial.println("Config JSON incomplete, rewriting...");
-            writeFile();
-            delay(1000);
-            ESP.restart();
+            if (writeFile()) {
+                delay(1000);
+                ESP.restart();
+            } else {                        // a restart would end here again: keep going with the values in memory
+                Serial.println("Config could not be rewritten, using it from memory");
+            }
         }
         Serial.println("Config read successfuly");
         return true;
@@ -330,21 +397,7 @@ void Configuration::setDefaultValues() {
     wifiAP.active                   = true;
     wifiAP.password                 = "1234567890";
 
-    for (int i = 0; i < 3; i++) {
-        Beacon beacon;
-        beacon.callsign             = "NOCALL-7";
-        beacon.symbol               = "[";
-        beacon.overlay              = "/";
-        beacon.micE                 = "";
-        beacon.comment              = "";
-        beacon.smartBeaconActive    = true;
-        beacon.smartBeaconSetting   = 0;
-        beacon.gpsEcoMode           = false;
-        beacon.profileLabel         = "";
-        beacon.status               = "";
-        beacon.ambiguityLevel       = 0;
-        beacons.push_back(beacon);
-    }
+    addDefaultBeacons(beacons);
 
     display.ecoMode                 = false;
     display.timeout                 = 4;
@@ -363,34 +416,7 @@ void Configuration::setDefaultValues() {
         bluetooth.useKISS           = true;
     #endif
 
-    for (int j = 0; j < 4; j++) {
-        LoraType loraType;
-        switch (j) {
-            case 0:
-                loraType.frequency           = 433775000;
-                loraType.spreadingFactor     = 12;
-                loraType.codingRate4         = 5;
-                break;
-            case 1:
-                loraType.frequency           = 434855000;
-                loraType.spreadingFactor     = 9;
-                loraType.codingRate4         = 7;
-                break;
-            case 2:
-                loraType.frequency           = 439912500;
-                loraType.spreadingFactor     = 12;
-                loraType.codingRate4         = 5;
-                break;
-            case 3:
-                loraType.frequency           = 915000000;
-                loraType.spreadingFactor     = 12;
-                loraType.codingRate4         = 5;
-                break;
-        }
-        loraType.signalBandwidth    = 125000;
-        loraType.power              = 20;
-        loraTypes.push_back(loraType);
-    }
+    addDefaultLoraTypes(loraTypes);
 
     battery.sendVoltage             = false;
     battery.voltageAsTelemetry      = false;
@@ -446,6 +472,7 @@ Configuration::Configuration() {
 
         if (!SPIFFS.begin(true)) {
             Serial.println("SPIFFS Format Failed");
+            setDefaultValues();
             return;
         }
     }
@@ -454,9 +481,11 @@ Configuration::Configuration() {
     if (!SPIFFS.exists("/tracker_conf.json")) {
         Serial.println("Config not found, creating default...");
         setDefaultValues();
-        writeFile();
-        delay(500);
-        ESP.restart();
+        if (writeFile()) {
+            delay(500);
+            ESP.restart();
+        }
+        return;                             // not saved: default values from memory
     }
 
     readFile();
