@@ -1176,14 +1176,14 @@ namespace EPAPER_UI {
     }
 
     void drawConfigBeacon() {
-        static const char* speeds[] = {"Runner", "Bike", "Car"};
+        static const char* speeds[] = {"Runner", "Bike", "Car", "Sailboat", "Motorboat"};
         header("Beacon", true, SCREEN_CONFIG);
         const int rowH = 92;
         int y = HEADER_H + 8;
         row(y, rowH, "Smart Beacon", onOff(currentBeacon->smartBeaconActive), []() { toggle(&currentBeacon->smartBeaconActive); });
         y += rowH;
-        row(y, rowH, "Smart Beacon type", speeds[constrain((int)currentBeacon->smartBeaconSetting, 0, 2)], []() {
-            openChoice("Smart Beacon type", {"Runner (slow)", "Bike (medium)", "Car / motorcycle (fast)"}, currentBeacon->smartBeaconSetting, [](int index) {
+        row(y, rowH, "Smart Beacon type", speeds[currentBeacon->smartBeaconSetting < 5 ? currentBeacon->smartBeaconSetting : 0], []() {
+            openChoice("Smart Beacon type", {"Runner (slow)", "Bike (medium)", "Car / motorcycle (fast)", "Sailboat", "Motorboat"}, currentBeacon->smartBeaconSetting, [](int index) {
                 currentBeacon->smartBeaconSetting = index;
                 saveConfig();
             });

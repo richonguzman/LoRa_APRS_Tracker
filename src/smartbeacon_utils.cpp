@@ -35,16 +35,21 @@ bool                wxRequestStatus             = false;
 uint32_t            wxRequestTime               = 0;
 
 
-SmartBeaconValues   smartBeaconSettings[3] = {
+SmartBeaconValues   smartBeaconSettings[] = {
     {180,  2, 120,   8,  50, 75, 30, 100},     // Runner settings  = SLOW
     {180,  5,  90,  30, 100, 60, 30, 150},     // Bike settings    = MEDIUM
-    {180, 10,  60,  80, 200, 30, 30, 200}      // Car settings     = FAST
+    {180, 10,  60,  80, 200, 30, 30, 200},     // Car settings     = FAST
+    {300,  2, 180,  12, 150, 60, 45, 100},     // Sailboat settings
+    {300,  5, 120,  30, 150, 45, 35, 200}      // Motorboat settings
 };
+
+const byte          smartBeaconSettingsSize     = sizeof(smartBeaconSettings) / sizeof(smartBeaconSettings[0]);
 
 
 namespace SMARTBEACON_Utils {
 
     void checkSettings(byte index) {
+        if (index >= smartBeaconSettingsSize) index = 0;    // unknown setting in the configuration file: Runner
         if (smartBeaconSettingsIndex != index) {
             currentSmartBeaconValues = smartBeaconSettings[index];
             smartBeaconSettingsIndex = index;

@@ -154,6 +154,8 @@ function loadSettings(settings) {
                             <option value="0" ${beacons.smartBeaconSetting == 0 ? 'selected' : ''}>Human/Runner (Slow Speed)</option>
                             <option value="1" ${beacons.smartBeaconSetting == 1 ? 'selected' : ''}>Bicycle (Mid Speed)</option>
                             <option value="2" ${beacons.smartBeaconSetting == 2 ? 'selected' : ''}>Car/Motorcycle (Fast Speed)</option>
+                            <option value="3" ${beacons.smartBeaconSetting == 3 ? 'selected' : ''}>Sailboat</option>
+                            <option value="4" ${beacons.smartBeaconSetting == 4 ? 'selected' : ''}>Motorboat</option>
                         </select>
                     </div>
                     <div class="col-12 col-md-6">
