@@ -23,6 +23,7 @@
     #define HAS_SX1268
 	#define HAS_1W_LORA
     #define HAS_TCXO
+    #define RADIO_TCXO_VOLTAGE  1.8
     #define RADIO_VCC_PIN       21
     #define RADIO_SCLK_PIN      12
     #define RADIO_MISO_PIN      13

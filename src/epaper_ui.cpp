@@ -218,6 +218,8 @@ struct HeardStation {
     int         speed;
     int         course;
     int         altitude;
+    String      symbol;
+    String      overlay;
     String      comment;
     String      status;
 };
@@ -1423,6 +1425,8 @@ namespace EPAPER_UI {
             station.speed       = packet.speed;
             station.course      = packet.course;
             station.altitude    = packet.altitude;
+            station.symbol      = packet.symbol;
+            station.overlay     = packet.overlay;
             if (packet.payload != "") station.comment = packet.payload;     // trackers do not send it in every beacon
         } else if (packet.type == 2) {
             station.status = packet.payload;
@@ -1504,6 +1508,20 @@ namespace EPAPER_UI {
         }
     }
 
+    void drawStationSymbol(const HeardStation& station, int y, int rowH) {
+        int index = -1;                             // the drawings are only of the primary table ("/")
+        if (station.overlay == "/") {
+            for (int i = 0; i < symbolArraySize; i++) if (station.symbol == symbolArray[i]) index = i;
+        }
+        if (index == -1) {                          // no drawing: table (or overlay) + symbol, as in the packet
+            row(y, rowH, "Symbol", station.symbol == "" ? String("---") : station.overlay + station.symbol, nullptr);
+            return;
+        }
+        row(y, rowH, "Symbol", "", nullptr);
+        drawBitmap(symbolsAPRS[index], SCREEN_W - MARGIN - 8 - 48, y + (rowH - 42) / 2, 3);
+        text(station.overlay + station.symbol, SCREEN_W - MARGIN - 8 - 64, y + rowH / 2, &fonts::FreeSans12pt7b, lgfx::textdatum_t::middle_right);
+    }
+
     void drawStation() {
         header(selectedStation, true, SCREEN_STATIONS);
         const HeardStation* found = nullptr;
@@ -1513,10 +1531,11 @@ namespace EPAPER_UI {
             return;
         }
         const HeardStation& station = *found;
-        const int rowH = 60;
+        const int rowH = 56;
         int y = HEADER_H + 8;
         const String ago = heardAgo(station);
         row(y, rowH, "Heard", ago == "now" ? ago : ago + " ago", nullptr);
+        drawStationSymbol(station, y += rowH, rowH);
         row(y += rowH, rowH, "Distance", distanceTo(station), nullptr);
         row(y += rowH, rowH, "Course to it", courseTo(station), nullptr);
         row(y += rowH, rowH, "Position", station.hasPosition ? String(station.latitude, 4) + "  " + String(station.longitude, 4) : String("---"), nullptr);
