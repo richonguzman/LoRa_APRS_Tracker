@@ -42,6 +42,9 @@ namespace T5S3_Board {
     int     batteryCurrent();                   // mA, negative while discharging
     bool    usbConnected();
 
+    bool    rtcRead(time_t &utc);               // false = never set or its battery ran out
+    bool    rtcWrite(time_t utc);
+
     bool    touchBegin();
     bool    readTouch(TouchState &state);       // false = nothing new since last read
     bool    sideButtonPressed();

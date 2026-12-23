@@ -237,7 +237,10 @@ namespace LoRa_Utils {
             radio.setPaRampTime(RADIOLIB_SX126X_PA_RAMP_800U);      // PA needs >800us to settle (default 200us)
         #endif
         #ifdef HAS_TCXO
-            radio.setTCXO(RADIO_TCXO_VOLTAGE);
+            int tcxoState = radio.setTCXO(RADIO_TCXO_VOLTAGE);
+            if (tcxoState != RADIOLIB_ERR_NONE) {
+                logger.log(logging::LoggerLevel::LOGGER_LEVEL_ERROR, "LoRa", "setTCXO failed! State: %d", tcxoState);
+            }
         #endif
 
         logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "LoRa", "LoRa init done!");

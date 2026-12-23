@@ -52,6 +52,7 @@
 #define MESSAGES_PER_PAGE   7
 #define APRS_MSG_MAX        67
 #define HEARD_STATIONS_MAX  10
+#define RTC_SYNC_TIME       (24 * 60 * 60 * 1000UL)
 #define REPORT_WAIT_TIME    (2 * 60 * 1000)     // after this "No answer" is shown
 #define REPORT_LATE_TIME    (10 * 60 * 1000)    // and until this a late answer is still accepted
 #define TOAST_TIME          3000
@@ -243,6 +244,7 @@ Report reports[REPORT_COUNT] = {
     {"Nearest fire station",    "9M2PJU-4",     "fire_station", false, 0, 0, {}}
 };
 Screen          stationsBackScreen  = SCREEN_APRS_MENU;     // the list opens from two screens
+uint32_t        lastRtcSync         = 0;        // 0 = not yet since the board started
 uint8_t         selectedReport      = 0;
 
 struct Mail {                       // mail being written: it is sent when it is complete
@@ -272,7 +274,7 @@ const uint8_t   gpsIntervals[]      = {10, 30, 60};             // seconds
 
 Preferences     preferences;
 uint8_t         lightIndex          = 0;
-uint8_t         sleepIndex          = 1;
+uint8_t         sleepIndex          = 0;
 uint8_t         gpsIntervalIndex    = 1;
 
 bool            uiStarted           = false;
@@ -2281,7 +2283,7 @@ namespace EPAPER_UI {
     void begin() {
         preferences.begin("epaper", false);
         lightIndex          = min<uint8_t>(preferences.getUChar("light", 0), sizeof(lightLevels) - 1);
-        sleepIndex          = min<uint8_t>(preferences.getUChar("sleep", 1), sizeof(sleepTimes) / sizeof(sleepTimes[0]) - 1);
+        sleepIndex          = min<uint8_t>(preferences.getUChar("sleep", 0), sizeof(sleepTimes) / sizeof(sleepTimes[0]) - 1);
         gpsIntervalIndex    = min<uint8_t>(preferences.getUChar("gpsInterval", 1), sizeof(gpsIntervals) - 1);
 
         epdReady = epd.init_without_reset(false);
@@ -2336,8 +2338,21 @@ namespace EPAPER_UI {
         waitRefresh();
     }
 
+    void syncRtc() {                    // with a GPS position the time comes from the satellites
+        if (disableGPS || (lastRtcSync != 0 && millis() - lastRtcSync < RTC_SYNC_TIME)) return;
+        if (!gps.location.isValid() || gps.location.age() > 2000 || gps.time.age() > 500 || !gps.date.isValid()) return;
+        if (gps.date.year() < 2026 || gps.date.year() >= 2080) return;
+        lastRtcSync = max(1UL, millis());
+        if (T5S3_Board::rtcWrite(now())) {
+            logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "T5S3", "RTC set from GPS");
+        } else {
+            logger.log(logging::LoggerLevel::LOGGER_LEVEL_ERROR, "T5S3", "RTC not found");
+        }
+    }
+
     void loop() {
         checkRails();
+        syncRtc();
 
         int messages = MSG_Utils::getNumAPRSMessages();
         int mails    = MSG_Utils::getNumWLNKMails();

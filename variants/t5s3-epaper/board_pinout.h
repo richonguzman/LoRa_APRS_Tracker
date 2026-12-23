@@ -24,7 +24,7 @@
     //  LoRa Radio
     #define HAS_SX1262
     #define HAS_TCXO
-    #define RADIO_TCXO_VOLTAGE  2.4         // value used by the LilyGo examples for this board
+    #define RADIO_TCXO_VOLTAGE  2.4
     #define RADIO_SCLK_PIN      14
     #define RADIO_MISO_PIN      21
     #define RADIO_MOSI_PIN      13
