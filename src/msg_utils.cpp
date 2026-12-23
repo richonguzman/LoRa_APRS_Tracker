@@ -30,6 +30,9 @@
 #include "gps_utils.h"
 #include "display.h"
 #include "logger.h"
+#ifdef HAS_EPAPER
+#include "epaper_ui.h"
+#endif
 
 
 extern Beacon               *currentBeacon;
@@ -96,6 +99,47 @@ namespace MSG_Utils {
 
     int getNumAPRSMessages() {
         return numAPRSMessages;
+    }
+
+    void clearAPRSMessages() {
+        numAPRSMessages = 0;
+        loadedAPRSMessages.clear();
+    }
+
+    void clearWLNKMails() {
+        numWLNKMessages = 0;
+        loadedWLNKMails.clear();
+    }
+
+    // outputMessagesBuffer = "station,text"  /  outputAckRequestBuffer = "triesLeft,station,text"
+    bool isMessageTo(const String& message, const String& station, bool withTries) {
+        return message.substring(withTries ? message.indexOf(",") + 1 : 0).startsWith(station + ",");
+    }
+
+    void cancelMessagesTo(const String& station) {
+        for (int i = outputMessagesBuffer.size() - 1; i >= 0; i--) {
+            if (isMessageTo(outputMessagesBuffer[i], station, false)) outputMessagesBuffer.erase(outputMessagesBuffer.begin() + i);
+        }
+        for (int i = outputAckRequestBuffer.size() - 1; i >= 0; i--) {
+            if (!isMessageTo(outputAckRequestBuffer[i], station, true)) continue;
+            outputAckRequestBuffer.erase(outputAckRequestBuffer.begin() + i);
+            if (i == 0) ackRequestState = false;        // it was the one waiting for its ack
+        }
+    }
+
+    int getPendingMessagesTo(const String& station) {
+        int pending = 0;
+        for (const String& message : outputMessagesBuffer) if (isMessageTo(message, station, false)) pending++;
+        for (const String& message : outputAckRequestBuffer) if (isMessageTo(message, station, true)) pending++;
+        return pending;
+    }
+
+    bool hasMessagesToSend() {      // something goes out in the next seconds
+        return !outputMessagesBuffer.empty() || (!outputAckRequestBuffer.empty() && !ackRequestState);
+    }
+
+    bool hasAcksPending() {         // only retries left
+        return !outputAckRequestBuffer.empty();
     }
 
     int getNumWLNKMails() {
@@ -281,9 +325,14 @@ namespace MSG_Utils {
         bool alreadyInBuffer;
         if (typeOfMessage == 1) {
             alreadyInBuffer = false;
+            #ifdef HAS_EPAPER       // complete text: "R1" is not "R12", and one mail line can start like another
+                const String repeated = station + "," + textMessage + "{";
+            #else
+                const String repeated = station + "," + textMessage;
+            #endif
             if (!outputMessagesBuffer.empty()) {
                 for (int i = 0; i < outputMessagesBuffer.size(); i++) {
-                    if (outputMessagesBuffer[i].indexOf(station + "," + textMessage) == 0) {
+                    if (outputMessagesBuffer[i].indexOf(repeated) == 0) {
                         alreadyInBuffer = true;
                         break;
                     }
@@ -291,7 +340,7 @@ namespace MSG_Utils {
             }
             if (!outputAckRequestBuffer.empty()) {
                 for (int j = 0; j < outputAckRequestBuffer.size(); j++) {
-                    if (outputAckRequestBuffer[j].indexOf(station + "," + textMessage) > 1) {
+                    if (outputAckRequestBuffer[j].indexOf(repeated) > 1) {
                         alreadyInBuffer = true;
                         break;
                     }
@@ -361,6 +410,12 @@ namespace MSG_Utils {
                         if (winlinkStatus > 0 && winlinkStatus < 5) {   // if not complete Winlink Challenge Process it will reset Login process
                             winlinkStatus = 0;
                         }
+                        #ifdef HAS_EPAPER
+                            if (winlinkStatus == 5 && ackCallsignRequest == "WLNK-1") {     // do not send a mail with a line missing
+                                cancelMessagesTo("WLNK-1");
+                                displayShow(" WINLINK>", "", "WLNK-1 did not answer, sending stopped", 2000);
+                            }
+                        #endif
                     }
                     break;
             }
@@ -378,6 +433,10 @@ namespace MSG_Utils {
     }
 
     void cleanOutputAckRequestBuffer(const String& station) {
+        #ifdef HAS_EPAPER           // the check below never finds the station: "triesLeft," goes first
+            cancelMessagesTo(station);
+            return;
+        #endif
         if (!outputAckRequestBuffer.empty()) {
             for (int i = outputAckRequestBuffer.size() - 1; i >= 0; i--) {
                 if (outputAckRequestBuffer[i].indexOf(station) == 0) outputAckRequestBuffer.erase(outputAckRequestBuffer.begin() + i);
@@ -427,6 +486,9 @@ namespace MSG_Utils {
                         }
                     }
                     lastHeardTracker = lastReceivedPacket.sender;
+                    #ifdef HAS_EPAPER
+                        EPAPER_UI::stationHeard(lastReceivedPacket);
+                    #endif
 
                     if (lastReceivedPacket.type == 1 && lastReceivedPacket.addressee == currentBeacon->callsign) {
 
@@ -480,9 +542,14 @@ namespace MSG_Utils {
                             sixthLineWR += windDegrees;
                             sixthLineWR += "deg)";
 
-                            displayShow("<WEATHER>", "From --> " + lastReceivedPacket.sender, place, summary, fifthLineWR, sixthLineWR);
-                            menuDisplay = 300;
-                            menuTime = millis();
+                            #ifdef HAS_EPAPER
+                                lastMsgRxTime = millis();
+                                EPAPER_UI::weatherReceived(place, summary, temperature + " C", pressure + " hPa", humidity + " %", windSpeed + " m/s " + windDegrees + " deg");
+                            #else
+                                displayShow("<WEATHER>", "From --> " + lastReceivedPacket.sender, place, summary, fifthLineWR, sixthLineWR);
+                                menuDisplay = 300;
+                                menuTime = millis();
+                            #endif
                         } else if (lastReceivedPacket.sender == "WLNK-1") {
                             if (winlinkStatus == 0 && !Config.simplifiedTrackerMode) {
                                 lastMsgRxTime = millis();
@@ -539,6 +606,9 @@ namespace MSG_Utils {
                                 #endif
 
                                 if (lastReceivedPacket.payload.indexOf("ack") != 0) {
+                                    #ifdef HAS_EPAPER
+                                        EPAPER_UI::messageReceived(lastReceivedPacket.sender, lastReceivedPacket.payload);
+                                    #endif
                                     saveNewMessage(0, lastReceivedPacket.sender, lastReceivedPacket.payload);
                                 }
                             }

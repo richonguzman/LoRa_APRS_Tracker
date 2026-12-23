@@ -27,6 +27,10 @@
 #include "gps_utils.h"
 #include "display.h"
 #include "logger.h"
+#ifdef HAS_EPAPER
+#include "t5s3_board.h"
+#include "epaper_ui.h"
+#endif
 
 
 #if !defined(TTGO_T_Beam_S3_SUPREME_V3) && !defined(HELTEC_WIRELESS_TRACKER) && !defined(TTGO_T_BEAM_BPF)
@@ -344,6 +348,17 @@ namespace POWER_Utils {
     }
 
     void setup() {
+        #ifdef HAS_EPAPER
+            Config.wifiAP.active                = false;    // all the configuration is done on the screen
+            Config.simplifiedTrackerMode        = false;
+            // no led, buzzer or PTT here: their default pins belong to PSRAM, LoRa SPI and the e-paper bus
+            Config.notification.ledTx           = false;
+            Config.notification.ledMessage      = false;
+            Config.notification.ledFlashlight   = false;
+            Config.notification.buzzerActive    = false;
+            Config.ptt.active                   = false;
+        #endif
+
         #ifdef HAS_NO_GPS
             disableGPS = true;
         #else
@@ -439,6 +454,10 @@ namespace POWER_Utils {
             delay(500);
             Wire.begin(BOARD_I2C_SDA, BOARD_I2C_SCL);
         #endif
+
+        #ifdef HAS_EPAPER
+            T5S3_Board::begin();
+        #endif
     }
 
     void lowerCpuFrequency() {
@@ -479,12 +498,19 @@ namespace POWER_Utils {
                 digitalWrite(FAN_CTRL_PIN, LOW);
             #endif
 
+            #ifdef HAS_EPAPER
+                EPAPER_UI::showPoweredOff();
+            #endif
+
             LoRa_Utils::sleepRadio();
             displayToggle(false);       // boards without PMU: screen would keep the last frame (e.g. "<<< TX >>>") during deep sleep
 
             long DEEP_SLEEP_TIME_SEC = 1296000; // 15 days
             esp_sleep_enable_timer_wakeup(1000000ULL * DEEP_SLEEP_TIME_SEC);
             delay(500);
+            #ifdef HAS_EPAPER
+                T5S3_Board::prepareDeepSleep();
+            #endif
             esp_deep_sleep_start();
         #endif
     }

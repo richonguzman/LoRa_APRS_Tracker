@@ -33,6 +33,7 @@ namespace LoRa_Utils {
 
     void setFlag();
     int  validPower(int requested);
+    void applyLoRaType();
     void changeFreq();
     void setup();
     void sendNewPacket(const String& newPacket);

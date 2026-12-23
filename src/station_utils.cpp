@@ -205,7 +205,7 @@ namespace STATION_Utils {
 
         String batteryVoltage = BATTERY_Utils::getBatteryInfoVoltage();
         bool shouldSleepLowVoltage = false;
-        #if defined(BATTERY_PIN) || defined(HAS_AXP192) || defined(HAS_AXP2101)
+        #if defined(BATTERY_PIN) || defined(HAS_BQ27220) || defined(HAS_AXP192) || defined(HAS_AXP2101)
             if (Config.battery.monitorVoltage && batteryVoltage.toFloat() < Config.battery.sleepVoltage * BATTERY_CELLS) shouldSleepLowVoltage = true;
         #endif
 
@@ -231,7 +231,7 @@ namespace STATION_Utils {
                         comment += batteryChargeCurrent;
                         comment += "%)";
                     #endif
-                #elif defined(BATTERY_PIN)
+                #elif defined(BATTERY_PIN) || defined(HAS_BQ27220)
                     String batteryPercent = BATTERY_Utils::getPercentVoltageBattery(batteryVoltage.toFloat());
                     batteryPercent.trim();
                     if (comment != "") comment += " ";

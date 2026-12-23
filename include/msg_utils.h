@@ -36,6 +36,12 @@ namespace MSG_Utils {
     const String getLastHeardTracker();
     int     getNumAPRSMessages();
     int     getNumWLNKMails();
+    void    clearAPRSMessages();
+    void    clearWLNKMails();
+    void    cancelMessagesTo(const String& station);
+    int     getPendingMessagesTo(const String& station);
+    bool    hasMessagesToSend();
+    bool    hasAcksPending();
     void    loadNumMessages();
     void    loadMessagesFromMemory(uint8_t typeOfMessage);
     void    ledNotification();

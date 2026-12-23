@@ -68,9 +68,12 @@ ____________________________________________________________________*/
 #ifdef HAS_TOUCHSCREEN
 #include "touch_utils.h"
 #endif
+#ifdef HAS_EPAPER
+#include "epaper_ui.h"
+#endif
 
 
-String      versionDate             = "2026-12-15";
+String      versionDate             = "2026-12-23";
 String      versionNumber           = "4.0.3";
 Configuration                       Config;
 HardwareSerial                      gpsSerial(1);
@@ -143,7 +146,9 @@ void setup() {
     STATION_Utils::nearStationInit();
     startupScreen(loraIndex, versionDate);
 
-    WIFI_Utils::checkIfWiFiAP();
+    #ifndef HAS_EPAPER      // this one is configured on its own screen
+        WIFI_Utils::checkIfWiFiAP();
+    #endif
 
     MSG_Utils::loadNumMessages();
     GPS_Utils::setup();
@@ -179,10 +184,15 @@ void setup() {
     esp_random();
     randomSeed(esp_random());
 
-    POWER_Utils::lowerCpuFrequency();
+    #ifndef HAS_EPAPER      // this one changes the frequency when the screen sleeps
+        POWER_Utils::lowerCpuFrequency();
+    #endif
     logger.log(logging::LoggerLevel::LOGGER_LEVEL_DEBUG, "Main", "Smart Beacon is: %s", Utils::getSmartBeaconState());
     logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "Main", "Setup Done!");
     menuDisplay = 0;
+    #ifdef HAS_EPAPER
+        EPAPER_UI::start();
+    #endif
     #ifdef RPC_MicroTracker
         pinMode(BUTTON_AP_PIN, INPUT);
         delay(50);
@@ -197,12 +207,14 @@ void setup() {
 void loop() {
     currentBeacon = &Config.beacons[myBeaconsIndex];
     if (statusUpdate) {
+        #ifndef HAS_EPAPER      // callsign can be set on the screen: Tx is blocked in LoRa_Utils until then
         if (APRSPacketLib::checkNocall(currentBeacon->callsign)) {
             logger.log(logging::LoggerLevel::LOGGER_LEVEL_ERROR, "Config", "Change your callsigns in WebConfig");
             displayShow("ERROR", "Callsigns = NOCALL!", "---> change it !!!", 2000);
             KEYBOARD_Utils::rightArrow();
             currentBeacon = &Config.beacons[myBeaconsIndex];
         }
+        #endif
         miceActive = APRSPacketLib::validateMicE(currentBeacon->micE);
     }
 
@@ -225,6 +237,9 @@ void loop() {
     #ifdef HAS_TOUCHSCREEN
         TOUCH_Utils::loop();
     #endif
+    #ifdef HAS_EPAPER
+        EPAPER_UI::loop();
+    #endif
 
     ReceivedLoRaPacket packet = LoRa_Utils::receivePacket();
 
@@ -244,8 +259,10 @@ void loop() {
         }
     }
 
-    MSG_Utils::ledNotification();
-    Utils::checkFlashlight();
+    #ifndef HAS_EPAPER      // no leds: these pins are used by the RTC and LoRa SPI
+        MSG_Utils::ledNotification();
+        Utils::checkFlashlight();
+    #endif
     STATION_Utils::checkListenedStationsByTimeAndDelete();
 
     lastTx = millis() - lastTxTime;
@@ -270,7 +287,9 @@ void loop() {
 
         if (millis() - refreshDisplayTime >= 1000 || gps_time_update) {
             GPS_Utils::checkStartUpFrames();
-            MENU_Utils::showOnScreen();
+            #ifndef HAS_EPAPER
+                MENU_Utils::showOnScreen();
+            #endif
             refreshDisplayTime = millis();
         }
         SLEEP_Utils::checkIfGPSShouldSleep();
@@ -280,8 +299,13 @@ void loop() {
         }
         STATION_Utils::checkStandingUpdateTime();
         if (millis() - refreshDisplayTime >= 1000) {
-            MENU_Utils::showOnScreen();
+            #ifndef HAS_EPAPER
+                MENU_Utils::showOnScreen();
+            #endif
             refreshDisplayTime = millis();
         }
     }
+    #ifdef HAS_EPAPER
+        EPAPER_UI::sleepIfPossible();
+    #endif
 }

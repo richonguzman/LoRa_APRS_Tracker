@@ -27,7 +27,9 @@
 #include "TimeLib.h"
 
 
-#ifdef HAS_TFT
+#ifdef HAS_EPAPER
+    // display functions of this board are in epaper_ui.cpp
+#elif defined(HAS_TFT)
     #include <TFT_eSPI.h>
 
     TFT_eSPI    tft     = TFT_eSPI();
@@ -231,6 +233,8 @@ extern logging::Logger logger;
     }
 
 #endif
+
+#ifndef HAS_EPAPER
 
 void displaySetup() {
     delay(500);
@@ -573,6 +577,8 @@ void startupScreen(uint8_t index, const String& version) {
     logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "Main", "RichonGuzman (CE2RXU) --> LoRa APRS Tracker/Station");
     logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "Main", "Version: %s", version);
 }
+
+#endif  // HAS_EPAPER
 
 String fillMessageLine(const String& line, const int& length) {
     String completeLine = line;

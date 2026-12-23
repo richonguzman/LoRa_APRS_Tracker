@@ -21,6 +21,9 @@
 #include "battery_utils.h"
 #include "board_pinout.h"
 #include "power_utils.h"
+#ifdef HAS_BQ27220
+#include "t5s3_board.h"
+#endif
 #include "display.h"
 
 
@@ -63,6 +66,8 @@ namespace BATTERY_Utils {
     float readBatteryVoltage() {
         #if defined(HAS_AXP192) || defined(HAS_AXP2101)
             return (PMU.getBattVoltage() / 1000.0);
+        #elif defined(HAS_BQ27220)
+            return T5S3_Board::batteryVoltage();
         #else
             #ifdef BATTERY_PIN
                 #if defined(TTGO_T_BEAM_1W)     // calibrated ADC reading: raw analogRead() is too inaccurate at this divider ratio
@@ -131,7 +136,7 @@ namespace BATTERY_Utils {
                 POWER_Utils::handleChargingLed();
                 batteryMeasurmentTime = millis();
             }
-        #elif defined(BATTERY_PIN)
+        #elif defined(BATTERY_PIN) || defined(HAS_BQ27220)
             if (batteryMeasurmentTime == 0 || (millis() - batteryMeasurmentTime) > 30 * 1000){ //At least 30 seconds have to pass between measurements
                 #ifdef ADC_CTRL
                     switch(measuringState){

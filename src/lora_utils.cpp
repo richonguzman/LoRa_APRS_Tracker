@@ -16,6 +16,7 @@
  * along with LoRa APRS Tracker. If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <APRSPacketLib.h>
 #include <RadioLib.h>
 #include <logger.h>
 #include <SPI.h>
@@ -29,6 +30,7 @@
 extern logging::Logger  logger;
 extern Configuration    Config;
 extern LoraType         *currentLoRaType;
+extern Beacon           *currentBeacon;
 extern uint8_t          loraIndex;
 extern int              loraIndexSize;
 
@@ -112,14 +114,10 @@ namespace LoRa_Utils {
         }
     }
 
-    void changeFreq() {
-        if(loraIndex >= (loraIndexSize - 1)) {
-            loraIndex = 0;
-        } else {
-            loraIndex++;
-        }
-        currentLoRaType = &Config.loraTypes[loraIndex];
-
+    void applyLoRaType() {
+        #ifdef HAS_EPAPER
+            radio.standby();
+        #endif
         float freq = (float)currentLoRaType->frequency/1000000;
         radio.setFrequency(freq);
         radio.setSpreadingFactor(currentLoRaType->spreadingFactor);
@@ -130,6 +128,19 @@ namespace LoRa_Utils {
         #if defined(TTGO_T_BEAM_1W)
             radio.setPaRampTime(RADIOLIB_SX126X_PA_RAMP_800U);  // after setPower(): setOutputPower() resets the PA ramp time
         #endif
+        #ifdef HAS_EPAPER
+            wakeRadio();
+        #endif
+    }
+
+    void changeFreq() {
+        if(loraIndex >= (loraIndexSize - 1)) {
+            loraIndex = 0;
+        } else {
+            loraIndex++;
+        }
+        currentLoRaType = &Config.loraTypes[loraIndex];
+        applyLoRaType();
 
         String loraCountryFreq;
         switch (loraIndex) {
@@ -183,6 +194,9 @@ namespace LoRa_Utils {
             #endif
         } else {
             logger.log(logging::LoggerLevel::LOGGER_LEVEL_ERROR, "LoRa", "Starting LoRa failed! State: %d", state);
+            #ifdef HAS_EPAPER
+                displayShow("ERROR", "LoRa module not found", "State: " + String(state), 0);
+            #endif
             while (true);
         }
         #if defined(HAS_SX1262) || defined(HAS_SX1268) || defined(HAS_LLCC68)
@@ -223,7 +237,11 @@ namespace LoRa_Utils {
             radio.setPaRampTime(RADIOLIB_SX126X_PA_RAMP_800U);      // PA needs >800us to settle (default 200us)
         #endif
         #ifdef HAS_TCXO
-            radio.setTCXO(1.8);
+            #ifdef RADIO_TCXO_VOLTAGE
+                radio.setTCXO(RADIO_TCXO_VOLTAGE);
+            #else
+                radio.setTCXO(1.8);
+            #endif
         #endif
 
         logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "LoRa", "LoRa init done!");
@@ -275,6 +293,12 @@ namespace LoRa_Utils {
     }
 
     void sendNewPacket(const String& newPacket) {
+        #ifdef HAS_EPAPER
+            if (APRSPacketLib::checkNocall(currentBeacon->callsign)) {
+                displayShow("Tx blocked:", "set your callsign", "in APRS > Menu", 0);
+                return;
+            }
+        #endif
         #if defined(RADIO_MIN_FREQ) && defined(RADIO_MAX_FREQ)
             if (isFreqOutOfRange()) {     // never Tx out of band: BPF/PA would be damaged
                 showFreqOutOfRange();
