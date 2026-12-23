@@ -2,6 +2,16 @@
 
 let currentSettings = null;
 
+// Text written by the user, safe to use inside HTML: a quote would end the value there
+function escapeHtml(value) {
+    return String(value ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+}
+
 function backupSettings() {
     const data =
         "data:text/json;charset=utf-8," +
@@ -74,7 +84,7 @@ function loadSettings(settings) {
                             name="beacons.${index}.callsign" 
                             id="beacons.${index}.callsign" 
                             required
-                            value="${String(beacons.callsign ?? '').replace(/\s+/g, '')}"
+                            value="${escapeHtml(String(beacons.callsign ?? '').replace(/\s+/g, ''))}"
                             oninput="this.value = this.value.toUpperCase().replace(/\\s+/g, '');">
                         <label for="beacons.${index}.callsign">Callsign</label>
                     </div>
@@ -84,7 +94,7 @@ function loadSettings(settings) {
                             class="form-control form-control-sm" 
                             name="beacons.${index}.symbol" 
                             id="beacons.${index}.symbol" 
-                            value="${beacons.symbol}">
+                            value="${escapeHtml(beacons.symbol)}">
                         <label for="beacons.${index}.symbol">Symbol</label>
                     </div>
                     <div class="form-floating col-4 col-md-2">
@@ -93,7 +103,7 @@ function loadSettings(settings) {
                             class="form-control form-control-sm" 
                             name="beacons.${index}.overlay" 
                             id="beacons.${index}.overlay" 
-                            value="${beacons.overlay}">
+                            value="${escapeHtml(beacons.overlay)}">
                         <label for="beacons.${index}.overlay">Overlay</label>
                     </div>
                     <div class="form-floating col-4 col-md-2">
@@ -102,7 +112,7 @@ function loadSettings(settings) {
                             class="form-control form-control-sm" 
                             name="beacons.${index}.micE" 
                             id="beacons.${index}.micE" 
-                            value="${beacons.micE}">
+                            value="${escapeHtml(beacons.micE)}">
                         <label for="beacons.${index}.micE">Mic-E</label>
                     </div>
                 </div>
@@ -113,7 +123,7 @@ function loadSettings(settings) {
                             class="form-control form-control-sm" 
                             name="beacons.${index}.comment" 
                             id="beacons.${index}.comment" 
-                            value="${beacons.comment}">
+                            value="${escapeHtml(beacons.comment)}">
                         <label for="beacons.${index}.comment">Comment</label>
                     </div>
                 </div>
@@ -175,7 +185,7 @@ function loadSettings(settings) {
                             class="form-control form-control-sm" 
                             name="beacons.${index}.status" 
                             id="beacons.${index}.status" 
-                            value="${beacons.status}">
+                            value="${escapeHtml(beacons.status)}">
                         <label for="beacons.${index}.status">Status</label>
                     </div>
                     <div class="form-floating col-12 col-sm-6">
@@ -184,7 +194,7 @@ function loadSettings(settings) {
                             class="form-control form-control-sm" 
                             name="beacons.${index}.profileLabel" 
                             id="beacons.${index}.profileLabel" 
-                            value="${beacons.profileLabel}">
+                            value="${escapeHtml(beacons.profileLabel)}">
                         <label for="beacons.${index}.profileLabel">Profile Label</label>
                     </div>
                 </div>
