@@ -30,7 +30,6 @@
 extern logging::Logger  logger;
 extern Configuration    Config;
 extern LoraType         *currentLoRaType;
-extern Beacon           *currentBeacon;
 extern uint8_t          loraIndex;
 extern int              loraIndexSize;
 
@@ -292,12 +291,12 @@ namespace LoRa_Utils {
     }
 
     void sendNewPacket(const String& newPacket) {
-        #ifdef HAS_EPAPER
-            if (APRSPacketLib::checkNocall(currentBeacon->callsign)) {
-                displayShow("Tx blocked:", "set your callsign", "in APRS > Menu", 0);
-                return;
-            }
-        #endif
+        // never Tx as NOCALL: checks the header (sender and path), so packets from the phone with a valid callsign still go out
+        if (APRSPacketLib::checkNocall(newPacket.substring(0, newPacket.indexOf(":")))) {
+            logger.log(logging::LoggerLevel::LOGGER_LEVEL_ERROR, "LoRa Tx", "Not sent, callsign is NOCALL: %s", newPacket.c_str());
+            displayShow("ERROR", "Tx blocked: NOCALL", "---> change it !!!", 2000);
+            return;
+        }
         #if defined(RADIO_MIN_FREQ) && defined(RADIO_MAX_FREQ)
             if (isFreqOutOfRange()) {     // never Tx out of band: BPF/PA would be damaged
                 showFreqOutOfRange();
