@@ -121,7 +121,7 @@ namespace LoRa_Utils {
         float freq = (float)currentLoRaType->frequency/1000000;
         radio.setFrequency(freq);
         radio.setSpreadingFactor(currentLoRaType->spreadingFactor);
-        float signalBandwidth = currentLoRaType->signalBandwidth/1000;
+        float signalBandwidth = (float)currentLoRaType->signalBandwidth/1000;     // float division: 62500 -> 62.5
         radio.setBandwidth(signalBandwidth);
         radio.setCodingRate(currentLoRaType->codingRate4);
         setPower(currentLoRaType->power);
@@ -206,7 +206,7 @@ namespace LoRa_Utils {
             radio.setDio0Action(setFlag, RISING);
         #endif
         radio.setSpreadingFactor(currentLoRaType->spreadingFactor);
-        float signalBandwidth = currentLoRaType->signalBandwidth/1000;
+        float signalBandwidth = (float)currentLoRaType->signalBandwidth/1000;     // float division: 62500 -> 62.5
         radio.setBandwidth(signalBandwidth);
         radio.setCodingRate(currentLoRaType->codingRate4);
         radio.setCRC(true);

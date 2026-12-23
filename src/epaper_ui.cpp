@@ -1202,6 +1202,10 @@ namespace EPAPER_UI {
         row(y, rowH, "Remember stations", String(Config.rememberStationTime) + " min", []() { configNumber("Remember stations", "Minutes", &Config.rememberStationTime, 15, 999); });
     }
 
+    String bandwidthLabel(long bandwidth) {                 // 125000 -> "125 kHz", 62500 -> "62.5 kHz"
+        return String(bandwidth / 1000.0, bandwidth % 1000 == 0 ? 0 : 1) + " kHz";
+    }
+
     void loraChanged() {
         saveConfig();
         LoRa_Utils::applyLoRaType();
@@ -1231,11 +1235,11 @@ namespace EPAPER_UI {
             });
         });
         y += rowH;
-        row(y, rowH, "Bandwidth", String(currentLoRaType->signalBandwidth / 1000) + " kHz", []() {
-            static const long bandwidths[] = {125000, 250000, 500000};
+        row(y, rowH, "Bandwidth", bandwidthLabel(currentLoRaType->signalBandwidth), []() {
+            static const long bandwidths[] = {62500, 125000, 250000, 500000};
             int current = -1;
-            for (int i = 0; i < 3; i++) if (currentLoRaType->signalBandwidth == bandwidths[i]) current = i;
-            openChoice("Bandwidth", {"125 kHz", "250 kHz", "500 kHz"}, current, [](int index) {
+            for (int i = 0; i < 4; i++) if (currentLoRaType->signalBandwidth == bandwidths[i]) current = i;
+            openChoice("Bandwidth", {"62.5 kHz", "125 kHz", "250 kHz", "500 kHz"}, current, [](int index) {
                 currentLoRaType->signalBandwidth = bandwidths[index];
                 loraChanged();
             });
@@ -1286,7 +1290,7 @@ namespace EPAPER_UI {
                 epd.drawRoundRect(x + 14, y + 4, w - 28, rowH - 8, 10, BLACK_);
             }
             text("F" + String(i + 1) + "   " + String(type.frequency / 1000000.0, 3) + " MHz", x + 34, y + 34, &fonts::FreeSansBold18pt7b, lgfx::textdatum_t::middle_left, color);
-            text("SF" + String(type.spreadingFactor) + "   CR 4:" + String(type.codingRate4) + "   " + String(type.signalBandwidth / 1000) + " kHz" + (blocked ? "   (no Tx)" : ""), x + 34, y + 72, &fonts::FreeSans12pt7b, lgfx::textdatum_t::middle_left, color);
+            text("SF" + String(type.spreadingFactor) + "   CR 4:" + String(type.codingRate4) + "   " + bandwidthLabel(type.signalBandwidth) + (blocked ? "   (no Tx)" : ""), x + 34, y + 72, &fonts::FreeSans12pt7b, lgfx::textdatum_t::middle_left, color);
             addButton(x, y, w, rowH, [i]() {
                 loraIndex       = i;
                 currentLoRaType = &Config.loraTypes[loraIndex];
