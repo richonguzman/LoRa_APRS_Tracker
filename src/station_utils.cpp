@@ -300,6 +300,10 @@ namespace STATION_Utils {
         fileIndex.close();
     }
 
+    uint8_t validIndex(int index, size_t listSize) {        // damaged file or shorter list in a new configuration: use the first one
+        return (index >= 0 && index < (int)listSize) ? index : 0;
+    }
+
     void loadIndex(uint8_t type) {
         String filePath;
         switch (type) {
@@ -330,10 +334,10 @@ namespace STATION_Utils {
                 int index = firstLine.toInt();
                 String logMessage;
                 if (type == 0) {
-                    myBeaconsIndex = index;
+                    myBeaconsIndex = validIndex(index, Config.beacons.size());
                     logMessage = "Callsign Index:";
                 } else if (type == 1) {
-                    loraIndex = index;
+                    loraIndex = validIndex(index, Config.loraTypes.size());
                     logMessage = "LoRa Freq Index:";
                 } else {
                     screenBrightness = index;
