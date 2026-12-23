@@ -50,6 +50,8 @@ extern uint8_t          screenBrightness;
 extern bool             statusUpdate;
 extern uint32_t         statusTime;
 extern int              messagesIterator;
+extern std::vector<String>  loadedAPRSMessages;
+extern std::vector<String>  loadedWLNKMails;
 extern bool             messageLed;
 extern String           messageCallsign;
 extern String           messageText;
@@ -170,7 +172,7 @@ namespace KEYBOARD_Utils {
             if (menuDisplay > 133) menuDisplay = 130;
         } else if (menuDisplay == 100) {
             messagesIterator++;
-            if (messagesIterator == MSG_Utils::getNumAPRSMessages()) {
+            if (messagesIterator >= (int)loadedAPRSMessages.size()) {      // a new message can arrive while reading: it is not loaded yet
                 menuDisplay = 10;
                 messagesIterator = 0;
                 if (Config.notification.ledMessage) messageLed = false;
@@ -216,7 +218,7 @@ namespace KEYBOARD_Utils {
             if (menuDisplay > 50110) menuDisplay = 50100;
         } else if (menuDisplay == 50101) {
             messagesIterator++;
-            if (messagesIterator == MSG_Utils::getNumWLNKMails()) {
+            if (messagesIterator >= (int)loadedWLNKMails.size()) {
                 if (winlinkStatus == 0) {
                     menuDisplay = 51;
                 } else {
