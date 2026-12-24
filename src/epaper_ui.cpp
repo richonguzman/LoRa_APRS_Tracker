@@ -18,7 +18,7 @@
 
 #include "board_pinout.h"
 
-#ifdef HAS_EPAPER
+#ifdef T5S3_EPAPER
 
 #include <APRSPacketLib.h>
 #include <Preferences.h>

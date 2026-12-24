@@ -146,7 +146,7 @@ void setup() {
     STATION_Utils::nearStationInit();
     startupScreen(loraIndex, versionDate);
 
-    #ifndef HAS_EPAPER      // this one is configured on its own screen
+    #ifndef NO_WEB_CONFIG
         WIFI_Utils::checkIfWiFiAP();
     #endif
 
@@ -207,7 +207,7 @@ void setup() {
 void loop() {
     currentBeacon = &Config.beacons[myBeaconsIndex];
     if (statusUpdate) {
-        #ifndef HAS_EPAPER      // callsign can be set on the screen: Tx is blocked in LoRa_Utils until then
+        #ifndef NO_WEB_CONFIG   // callsign can be set on the screen: Tx is blocked in LoRa_Utils until then
         if (APRSPacketLib::checkNocall(currentBeacon->callsign)) {
             logger.log(logging::LoggerLevel::LOGGER_LEVEL_ERROR, "Config", "Change your callsigns in WebConfig");
             displayShow("ERROR", "Callsigns = NOCALL!", "---> change it !!!", 2000);

@@ -28,7 +28,7 @@
 #include "display.h"
 #include "logger.h"
 #ifdef HAS_EPAPER
-#include "t5s3_board.h"
+#include "epaper_board.h"
 #include "epaper_ui.h"
 #endif
 
@@ -348,10 +348,12 @@ namespace POWER_Utils {
     }
 
     void setup() {
-        #ifdef HAS_EPAPER
+        #ifdef NO_WEB_CONFIG
             Config.wifiAP.active                = false;    // all the configuration is done on the screen
+        #endif
+        #ifdef HAS_EPAPER
             Config.simplifiedTrackerMode        = false;
-            // no led, buzzer or PTT here: their default pins belong to PSRAM, LoRa SPI and the e-paper bus
+            // no led, buzzer or PTT here: their default pins belong to other parts of these boards (LoRa, e-paper, I2C...)
             Config.notification.ledTx           = false;
             Config.notification.ledMessage      = false;
             Config.notification.ledFlashlight   = false;
@@ -456,7 +458,7 @@ namespace POWER_Utils {
         #endif
 
         #ifdef HAS_EPAPER
-            T5S3_Board::begin();
+            EPAPER_Board::begin();
         #endif
     }
 
@@ -509,7 +511,7 @@ namespace POWER_Utils {
             esp_sleep_enable_timer_wakeup(1000000ULL * DEEP_SLEEP_TIME_SEC);
             delay(500);
             #ifdef HAS_EPAPER
-                T5S3_Board::prepareDeepSleep();
+                EPAPER_Board::prepareDeepSleep();
             #endif
             esp_deep_sleep_start();
         #endif

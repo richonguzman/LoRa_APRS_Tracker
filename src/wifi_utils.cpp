@@ -21,6 +21,9 @@
 #include "configuration.h"
 #include "web_utils.h"
 #include "display.h"
+#ifdef TTGO_T_DECK_PRO
+#include "epaper_ui.h"
+#endif
 
 extern      Configuration       Config;
 extern      logging::Logger     logger;
@@ -30,10 +33,23 @@ uint32_t    noClientsTime        = 0;
 
 namespace WIFI_Utils {
 
+    void logClient(WiFiEvent_t event) {     // to know in which step a phone fails to connect
+        const char* step = nullptr;
+        if (event == ARDUINO_EVENT_WIFI_AP_STACONNECTED)    step = "Client joined";
+        if (event == ARDUINO_EVENT_WIFI_AP_STAIPASSIGNED)   step = "Client got its IP";
+        if (event == ARDUINO_EVENT_WIFI_AP_STADISCONNECTED) step = "Client left";
+        if (step != nullptr) logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "WiFi", "%s", step);
+    }
+
     void startAutoAP() {
+        WiFi.onEvent(logClient);
         WiFi.mode(WIFI_MODE_NULL);
         WiFi.mode(WIFI_AP);
-        WiFi.softAP("LoRaTracker-AP", Config.wifiAP.password);
+        const bool started = WiFi.softAP("LoRaTracker-AP", Config.wifiAP.password);
+        logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "WiFi", "AP %s, password of %d characters", started ? "started" : "FAILED", Config.wifiAP.password.length());
+        #ifdef WIFI_AP_TX_POWER
+            if (!WiFi.setTxPower(WIFI_AP_TX_POWER)) logger.log(logging::LoggerLevel::LOGGER_LEVEL_WARN, "WiFi", "Tx power not changed");
+        #endif
         #ifdef RPC_MicroTracker
             digitalWrite(15, LOW);    // Led WiFI
         #endif
@@ -41,11 +57,16 @@ namespace WIFI_Utils {
 
     void checkIfWiFiAP() {
         if (Config.wifiAP.active || Config.beacons[0].callsign == "NOCALL-7"){
-            displayShow(" LoRa APRS", "    ** WEB-CONF **","", "WiFiAP:LoRaTracker-AP", "IP    :   192.168.4.1","");
+            #ifdef TTGO_T_DECK_PRO
+                EPAPER_UI::webConfigScreen("LoRaTracker-AP", Config.wifiAP.password, "192.168.4.1");
+            #else
+                displayShow(" LoRa APRS", "    ** WEB-CONF **","", "WiFiAP:LoRaTracker-AP", "IP    :   192.168.4.1","");
+            #endif
             logger.log(logging::LoggerLevel::LOGGER_LEVEL_WARN, "Main", "WebConfiguration Started!");
             startAutoAP();
             WEB_Utils::setup();
             while (true) {
+                delay(50);
                 if (WiFi.softAPgetStationNum() > 0) {
                     noClientsTime = 0;
                 } else {

@@ -18,20 +18,19 @@
 
 #include "board_pinout.h"
 
-#ifdef HAS_EPAPER
+#ifdef T5S3_EPAPER
 
 #include <driver/gpio.h>
 #include <esp_sleep.h>
 #include <logger.h>
 #include <Wire.h>
 #include "t5s3_board.h"
+#include "bq_power.h"
 #include "TimeLib.h"
 
 #define PCA9535_ADDR        0x20
 #define PCF8563_ADDR        0x51
-#define BQ27220_ADDR        0x55
 #define TPS65185_ADDR       0x68
-#define BQ25896_ADDR        0x6B
 
 // PCA9535 pins (0-7 = port 0, 8-15 = port 1)
 #define PCA_LORA_GPS_EN     0
@@ -55,33 +54,9 @@ uint16_t    pcaOutput       = 0;
 uint8_t     touchAddress    = 0;
 
 
+using namespace BQ_Power;         // I2C registers, fuel gauge and charger
+
 namespace T5S3_Board {
-
-    bool writeReg(uint8_t address, uint8_t reg, const uint8_t* data, size_t length) {
-        Wire.beginTransmission(address);
-        Wire.write(reg);
-        Wire.write(data, length);
-        return Wire.endTransmission() == 0;
-    }
-
-    bool writeReg8(uint8_t address, uint8_t reg, uint8_t value) {
-        return writeReg(address, reg, &value, 1);
-    }
-
-    bool readReg(uint8_t address, uint8_t reg, uint8_t* data, size_t length) {
-        Wire.beginTransmission(address);
-        Wire.write(reg);
-        if (Wire.endTransmission(false) != 0) return false;
-        if (Wire.requestFrom(address, static_cast<uint8_t>(length)) != length) return false;
-        for (size_t i = 0; i < length; i++) data[i] = Wire.read();
-        return true;
-    }
-
-    bool updateReg8(uint8_t address, uint8_t reg, uint8_t mask, uint8_t value) {
-        uint8_t current;
-        if (!readReg(address, reg, &current, 1)) return false;
-        return writeReg8(address, reg, (current & ~mask) | (value & mask));
-    }
 
     bool pcaWrite(uint8_t pin, bool level) {
         if (level) {
@@ -132,11 +107,7 @@ namespace T5S3_Board {
             logger.log(logging::LoggerLevel::LOGGER_LEVEL_ERROR, "T5S3", "PCA9535 not found: no LoRa, GPS or display power");
         }
 
-        // BQ25896: its default charge current (2A) is too high for the 1500mAh battery
-        bool charger = updateReg8(BQ25896_ADDR, 0x07, 0x30, 0x00);          // watchdog off, if not it goes back to defaults
-        charger = updateReg8(BQ25896_ADDR, 0x03, 0x20, 0x00) && charger;    // OTG off
-        charger = updateReg8(BQ25896_ADDR, 0x04, 0x7F, 512 / 64) && charger;
-        if (!charger) logger.log(logging::LoggerLevel::LOGGER_LEVEL_WARN, "T5S3", "BQ25896 charger setup failed");
+        BQ_Power::setupCharger();
         delay(100);     // LoRa + GPS rail
 
         time_t utc;
@@ -190,24 +161,6 @@ namespace T5S3_Board {
         return true;
     }
 
-    float batteryVoltage() {
-        uint8_t data[2];
-        if (!readReg(BQ27220_ADDR, 0x08, data, 2)) return 0.0;
-        return (data[0] | (data[1] << 8)) / 1000.0;
-    }
-
-    int batteryCurrent() {
-        uint8_t data[2];
-        if (!readReg(BQ27220_ADDR, 0x0C, data, 2)) return 0;
-        return static_cast<int16_t>(data[0] | (data[1] << 8));
-    }
-
-    bool usbConnected() {
-        uint8_t status = 0;
-        if (!readReg(BQ25896_ADDR, 0x0B, &status, 1)) return false;
-        return (status & 0xE4) != 0;                // VBUS_STAT | PG_STAT
-    }
-
     uint8_t toBcd(uint8_t value)    { return ((value / 10) << 4) | (value % 10); }
     uint8_t fromBcd(uint8_t value)  { return (value >> 4) * 10 + (value & 0x0F); }
 
@@ -238,6 +191,10 @@ namespace T5S3_Board {
         const uint8_t control[2] = {0x00, 0x00};    // running, no alarm, no timer
         return writeReg(PCF8563_ADDR, 0x00, control, 2) && writeReg(PCF8563_ADDR, 0x02, data, 7);
     }
+
+    float   batteryVoltage()    { return BQ_Power::batteryVoltage(); }
+    int     batteryCurrent()    { return BQ_Power::batteryCurrent(); }
+    bool    usbConnected()      { return BQ_Power::usbConnected(); }
 
     bool touchReadReg(uint16_t reg, uint8_t* data, size_t length) {
         Wire.beginTransmission(touchAddress);

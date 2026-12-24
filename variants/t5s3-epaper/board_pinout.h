@@ -40,6 +40,7 @@
     #undef  OLED_SCL
     #undef  OLED_RST
 
+    #define NO_WEB_CONFIG                   // everything is configured on its own screen
     #define HAS_EPAPER                      // ED047TC1 960x540 (used as 540x960) + GT911 touch
 
     #define EPD_D0              5

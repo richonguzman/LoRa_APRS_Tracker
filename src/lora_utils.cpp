@@ -41,6 +41,8 @@ int     backoffMax      = 4;    // Max Backoff value (number of CAD slots to wai
 #define CAD_MAX_WAIT_MS 10000   // Max total time waiting for a free channel before Tx anyway
 unsigned long cadStartTime = 0;
 bool cadNoticeShown = false;
+int     cadBusyCount    = 0;    // only for the log of a CAD timeout
+int     cadLastError    = 0;
 
 #if defined(HAS_SX1262)
     SX1262 radio = new Module(RADIO_CS_PIN, RADIO_DIO1_PIN, RADIO_RST_PIN, RADIO_BUSY_PIN);
@@ -249,7 +251,13 @@ namespace LoRa_Utils {
     }
 
     bool doCAD() {      // CAD (Channel Activity Detection)
-        return radio.scanChannel() != RADIOLIB_CHANNEL_FREE;    // false=channel free | true=RADIOLIB_LORA_DETECTED or CAD failed
+        const int state = radio.scanChannel();
+        if (state == RADIOLIB_LORA_DETECTED) {
+            cadBusyCount++;
+        } else if (state != RADIOLIB_CHANNEL_FREE) {
+            cadLastError = state;
+        }
+        return state != RADIOLIB_CHANNEL_FREE;      // false=channel free | true=RADIOLIB_LORA_DETECTED or CAD failed
     }
 
     bool doDIFS() {
@@ -306,10 +314,12 @@ namespace LoRa_Utils {
         if (Config.cadActive) {
             cadStartTime = millis();
             cadNoticeShown = false;
+            cadBusyCount = 0;
+            cadLastError = RADIOLIB_ERR_NONE;
             waitForDIFS();  // DIFS (Distributed Inter-Frame Space)
             doBEB();        // BEB  (Binary Exponential Backoff)
             if (cadTimedOut()) {
-                logger.log(logging::LoggerLevel::LOGGER_LEVEL_WARN, "LoRa Tx", "CAD timeout, transmitting anyway");
+                logger.log(logging::LoggerLevel::LOGGER_LEVEL_WARN, "LoRa Tx", "CAD timeout (busy %d times, last error %d), transmitting anyway", cadBusyCount, cadLastError);
             }
             if (cadNoticeShown) displayShow("<<< TX >>>", "", newPacket, 0);
         }

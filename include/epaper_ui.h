@@ -33,6 +33,7 @@ namespace EPAPER_UI {
     void messageReceived(const String& sender, const String& message);      // messages for us, to complete the reports
     void weatherReceived(const String& place, const String& summary, const String& temperature, const String& pressure, const String& humidity, const String& wind);
     void showPoweredOff();
+    void webConfigScreen(const String& network, const String& password, const String& address);     // T-Deck Pro
 
 }
 

@@ -221,7 +221,7 @@ namespace GPS_Utils {
         if (gps.date.isValid() && gps.date.year() >= 2026 && gps.date.year() < 2080) {
             setTime(gps.time.hour(), gps.time.minute(), gps.time.second(), gps.date.day(), gps.date.month(), gps.date.year());
         } else {
-            #ifdef HAS_EPAPER
+            #ifdef T5S3_EPAPER
                 if (year() >= 2026) return;         // already set from the RTC: do not mix it with a GPS that has no date yet
             #endif
             setTime(gps.time.hour(), gps.time.minute(), gps.time.second(), day(), month(), year());   // time only, date not received yet
