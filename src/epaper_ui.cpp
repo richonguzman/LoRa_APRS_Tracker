@@ -453,6 +453,10 @@ namespace EPAPER_UI {
         drawToast();
     }
 
+    void toastNow(const String& value) {        // here the notices are always drawn at once
+        toast(value);
+    }
+
     // ------------------------------------------------------------ screens
 
     bool callsignMissing() {

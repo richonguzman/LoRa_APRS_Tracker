@@ -26,6 +26,10 @@
 #include "lora_utils.h"
 #include "wx_utils.h"
 #include "display.h"
+#include "board_pinout.h"
+#ifdef HAS_EPAPER
+#include "epaper_ui.h"
+#endif
 
 
 extern Configuration    Config;
@@ -89,24 +93,32 @@ namespace TELEMETRY_Utils {
         return names;
     }
 
+    void showTelemetryNotice(int number, const String& packetName) {
+        #ifdef HAS_EPAPER
+            EPAPER_UI::toastNow("Sending telemetry setup " + String(number) + " of 3, then the beacon");
+        #else
+            displayShow("<<< TX >>>", "Telemetry Packet:", packetName, 100);
+        #endif
+    }
+
     void sendEquationCoefficients() {
         String equationPacket = "EQNS." + joinWithCommas(getEquationCoefficients());
         String tempPacket = APRSPacketLib::generateMessagePacket(currentBeacon->callsign, "APLRT1", Config.path, currentBeacon->callsign, equationPacket);
-        displayShow("<<< TX >>>", "Telemetry Packet:", "Equation Coefficients", 100);
+        showTelemetryNotice(1, "Equation Coefficients");
         LoRa_Utils::sendNewPacket(tempPacket);
     }
 
     void sendUnitLabels() {
         String unitPacket = "UNIT." + joinWithCommas(getUnitLabels());
         String tempPacket = APRSPacketLib::generateMessagePacket(currentBeacon->callsign, "APLRT1", Config.path, currentBeacon->callsign, unitPacket);
-        displayShow("<<< TX >>>", "Telemetry Packet:", "Unit/Label", 100);
+        showTelemetryNotice(2, "Unit/Label");
         LoRa_Utils::sendNewPacket(tempPacket);
     }
 
     void sendParameterNames() {
         String parameterPacket = "PARM." + joinWithCommas(getParameterNames());
         String tempPacket = APRSPacketLib::generateMessagePacket(currentBeacon->callsign, "APLRT1", Config.path, currentBeacon->callsign, parameterPacket);
-        displayShow("<<< TX >>>", "Telemetry Packet:", "Parameter Name",100);
+        showTelemetryNotice(3, "Parameter Name");
         LoRa_Utils::sendNewPacket(tempPacket);
     }
 

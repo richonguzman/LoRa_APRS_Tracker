@@ -1977,6 +1977,12 @@ namespace EPAPER_UI {
         logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "TDeckPro", "Screen awake");
     }
 
+    void toastNow(const String& value) {
+        if (asleep || !uiStarted) return;
+        toast(value);
+        drawScreen();
+    }
+
     // ------------------------------------------------------------ public
 
     void begin() {
