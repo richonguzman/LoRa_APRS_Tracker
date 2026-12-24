@@ -215,8 +215,8 @@ namespace EPAPER_UI {
             panel->writeImage(image, 0, 0, SCREEN_W, SCREEN_H);
         }
         panel->refresh(!full);
+        panel->powerOff();              // before writing again: that resets the controller, and with the voltages still on the black fades
         panel->writeImageAgain(image, 0, 0, SCREEN_W, SCREEN_H);        // reference for the next partial refresh
-        panel->powerOff();
         partialRefreshes        = full ? 0 : min(partialRefreshes + 1, 255);
     }
 
