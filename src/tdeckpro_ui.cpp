@@ -35,6 +35,7 @@
 #include "battery_utils.h"
 #include "power_utils.h"
 #include "epaper_ui.h"
+#include "epaper_data.h"
 #include "bq_power.h"
 #include "msg_utils.h"
 #include "display.h"
@@ -51,6 +52,7 @@
 #define ROWS_PER_PAGE       8
 #define MESSAGE_ROW_H       42
 #define MESSAGES_PER_PAGE   6
+#define INFO_ROW_H          21
 #define APRS_MSG_MAX        67
 #define FULL_REFRESH_EVERY  15          // partial refreshes leave some ghosting
 #define LIVE_INTERVAL       10000       // min time between refreshes of the screens with changing data
@@ -97,7 +99,8 @@ const lgfx::IFont* const FONT_HUGE      = &fonts::FreeSansBold18pt7b;
 
 enum Screen {
     SCREEN_LAUNCHER, SCREEN_SETTINGS, SCREEN_TEST, SCREEN_APP2, SCREEN_APP3, SCREEN_APP4, SCREEN_APRS, SCREEN_APRS_MENU, SCREEN_CONFIG,
-    SCREEN_MESSAGES, SCREEN_MESSAGE_LIST, SCREEN_MESSAGE, SCREEN_THURSDAY, SCREEN_EDITOR, SCREEN_CONFIRM
+    SCREEN_MESSAGES, SCREEN_MESSAGE_LIST, SCREEN_MESSAGE, SCREEN_THURSDAY, SCREEN_EDITOR, SCREEN_CONFIRM,
+    SCREEN_STATIONS, SCREEN_STATION, SCREEN_REPORTS, SCREEN_REPORT
 };
 
 struct Button {
@@ -160,6 +163,10 @@ Editor          editor;
 Confirm         confirmBox;
 int             messagePage         = 0;
 int             messageIndex        = 0;
+int             stationPage         = 0;
+String          selectedStation     = "";
+Screen          stationsBackScreen  = SCREEN_APRS_MENU;     // the list opens from two screens
+uint8_t         selectedReport      = 0;
 int             knownMessages       = 0;
 bool            bootButtonHeld      = true;             // it must be released before it is read
 
@@ -175,6 +182,8 @@ String          testLastKey         = "---";
 int16_t         testX               = -1;
 int16_t         testY               = -1;
 
+
+using namespace EPAPER_Data;
 
 namespace EPAPER_UI {
 
@@ -220,10 +229,11 @@ namespace EPAPER_UI {
         canvas.drawString(value.c_str(), x, y);
     }
 
-    void wrappedText(const String& value, int x, int y, int width, int lineHeight, int maxLines, const lgfx::IFont* font) {
+    int wrappedText(const String& value, int x, int y, int width, int lineHeight, int maxLines, const lgfx::IFont* font) {
         canvas.setFont(font);
         String pending = value;
-        for (int line = 0; line < maxLines && pending.length() > 0; line++) {
+        int line = 0;
+        for (; line < maxLines && pending.length() > 0; line++) {
             size_t length = pending.length();
             while (length > 1 && canvas.textWidth(pending.substring(0, length).c_str()) > width) length--;
             if (length < pending.length()) {
@@ -234,6 +244,7 @@ namespace EPAPER_UI {
             pending = pending.substring(length);
             pending.trim();
         }
+        return y + line * lineHeight;            // next free line
     }
 
     void centered(const String& value, int y, const lgfx::IFont* font) {
@@ -318,14 +329,32 @@ namespace EPAPER_UI {
         }
     }
 
+    void infoRow(int y, const String& label, const String& value) {
+        text(label, MARGIN, y, FONT_BOLD);
+        canvas.setFont(FONT_BOLD);
+        const int space = SCREEN_W - 2 * MARGIN - 8 - canvas.textWidth(label.c_str());
+        text(fitText(value, space, FONT_TEXT), SCREEN_W - MARGIN, y, FONT_TEXT, lgfx::textdatum_t::middle_right);
+    }
+
+    void pager(int* page, int pages) {
+        if (pages < 2) return;
+        if (*page > 0) button(MARGIN, 287, 76, 29, "Newer", [page]() { (*page)--; needsDraw = true; });
+        text(String(*page + 1) + " / " + String(pages), SCREEN_W / 2, 302, FONT_TEXT, lgfx::textdatum_t::middle_center);
+        if (*page < pages - 1) button(SCREEN_W - MARGIN - 76, 287, 76, 29, "Older", [page]() { (*page)++; needsDraw = true; });
+    }
+
+    void drawBitmap(const uint8_t* bitmap, int x, int y, int scale) {
+        for (int line = 0; line < 14; line++) {
+            for (int column = 0; column < 16; column++) {
+                if (bitmap[line * 2 + column / 8] & (0x80 >> (column % 8))) canvas.fillRect(x + column * scale, y + line * scale, scale, scale, BLACK_);
+            }
+        }
+    }
+
     void drawSymbol(int x, int y, int scale) {
         for (int i = 0; i < symbolArraySize; i++) {
             if (currentBeacon->symbol != symbolArray[i]) continue;
-            for (int line = 0; line < 14; line++) {
-                for (int column = 0; column < 16; column++) {
-                    if (symbolsAPRS[i][line * 2 + column / 8] & (0x80 >> (column % 8))) canvas.fillRect(x + column * scale, y + line * scale, scale, scale, BLACK_);
-                }
-            }
+            drawBitmap(symbolsAPRS[i], x, y, scale);
             return;
         }
         text(currentBeacon->symbol, x + 8 * scale, y + 7 * scale, FONT_HUGE, lgfx::textdatum_t::middle_center);
@@ -530,6 +559,12 @@ namespace EPAPER_UI {
         toast(gps.location.isValid() ? "Sending beacon" : "Beacon goes out when GPS has a position");
     }
 
+    void openStations(Screen back) {
+        stationsBackScreen  = back;
+        stationPage         = 0;
+        go(SCREEN_STATIONS);
+    }
+
     void drawAprs() {
         header("LoRa APRS Tracker", true);
         text(callsignMissing() ? String("NO CALLSIGN") : currentBeacon->callsign, MARGIN, 50, callsignMissing() ? FONT_BIG : FONT_HUGE);
@@ -571,7 +606,7 @@ namespace EPAPER_UI {
         button(MARGIN, 245, 108, 32, "Beacon", sendBeacon, true);
         button(SCREEN_W - MARGIN - 108, 245, 108, 32, "Msgs: " + String(MSG_Utils::getNumAPRSMessages()), []() { go(SCREEN_MESSAGES); });
         button(MARGIN, 283, 108, 32, "Menu", []() { go(SCREEN_APRS_MENU); });
-        button(SCREEN_W - MARGIN - 108, 283, 108, 32, "Heard", []() { toast("Heard Stations: coming in the next stage"); });
+        button(SCREEN_W - MARGIN - 108, 283, 108, 32, "Heard", []() { openStations(SCREEN_APRS); });
     }
 
     void drawAprsMenu() {
@@ -580,8 +615,8 @@ namespace EPAPER_UI {
         list({
             {"Messages",        String(MSG_Utils::getNumAPRSMessages()), []() { go(SCREEN_MESSAGES); }},
             {"Configuration",   "", []() { go(SCREEN_CONFIG); }},
-            {"Reports",         "soon", soon},
-            {"Heard Stations",  "soon", soon},
+            {"Reports",         "", []() { go(SCREEN_REPORTS); }},
+            {"Heard Stations",  heardStations.empty() ? String("") : String(heardStations.size()), []() { openStations(SCREEN_APRS_MENU); }},
             {"Winlink / Mail",  "soon", soon},
             {"Extras",          "soon", soon}
         }, true);
@@ -673,11 +708,7 @@ namespace EPAPER_UI {
                 go(SCREEN_MESSAGE);
             });
         }
-        if (pages > 1) {
-            if (messagePage > 0) button(MARGIN, 287, 76, 29, "Newer", []() { messagePage--; needsDraw = true; });
-            centered(String(messagePage + 1) + " / " + String(pages), 302, FONT_TEXT);
-            if (messagePage < pages - 1) button(SCREEN_W - MARGIN - 76, 287, 76, 29, "Older", []() { messagePage++; needsDraw = true; });
-        }
+        pager(&messagePage, pages);
     }
 
     void drawMessage() {
@@ -721,6 +752,126 @@ namespace EPAPER_UI {
             {"Unsubscribe",     "", []() { thursdayCommand("U HOTG", "Unsubscribing from APRSThursday"); }},
             {"Keep subscribed", "+12 h", []() { thursdayCommand("K HOTG", "Subscribed for 12 more hours"); }}
         });
+    }
+
+    // ------------------------------------------------------------ heard stations
+
+    void drawStations() {
+        header("Heard Stations", true, stationsBackScreen);
+        if (heardStations.empty()) {
+            centered("No stations heard yet", 160, FONT_BOLD);
+            return;
+        }
+        const int pages = (heardStations.size() + MESSAGES_PER_PAGE - 1) / MESSAGES_PER_PAGE;
+        stationPage     = constrain(stationPage, 0, pages - 1);
+        for (int i = 0; i < MESSAGES_PER_PAGE; i++) {
+            const size_t index = stationPage * MESSAGES_PER_PAGE + i;
+            if (index >= heardStations.size()) break;
+            const HeardStation& station = heardStations[index];
+            const int y = HEADER_H + 2 + i * MESSAGE_ROW_H;
+            text(station.packet.sender, MARGIN, y + 11, FONT_BOLD);
+            text(heardAgo(station), SCREEN_W - MARGIN, y + 11, FONT_TEXT, lgfx::textdatum_t::middle_right);
+            text(distanceTo(station), MARGIN, y + 31, FONT_TEXT);
+            text(courseTo(station), SCREEN_W / 2, y + 31, FONT_TEXT);
+            canvas.drawFastHLine(MARGIN, y + MESSAGE_ROW_H - 1, SCREEN_W - 2 * MARGIN, BLACK_);
+            const String callsign = station.packet.sender;      // the order changes with each packet
+            addButton(0, y, SCREEN_W, MESSAGE_ROW_H, [callsign]() {
+                selectedStation = callsign;
+                go(SCREEN_STATION);
+            });
+        }
+        pager(&stationPage, pages);
+    }
+
+    void drawStationSymbol(int y, const HeardStation& station) {
+        int index = -1;                             // the drawings are only of the primary table ("/")
+        if (station.overlay == "/") {
+            for (int i = 0; i < symbolArraySize; i++) if (station.symbol == symbolArray[i]) index = i;
+        }
+        infoRow(y, "Symbol", index != -1 ? String("") : station.symbol == "" ? String("---") : station.overlay + station.symbol);
+        if (index == -1) return;                    // no drawing: table (or overlay) + symbol, as in the packet
+        drawBitmap(symbolsAPRS[index], SCREEN_W - MARGIN - 16, y - 7, 1);
+        text(station.overlay + station.symbol, SCREEN_W - MARGIN - 24, y, FONT_TEXT, lgfx::textdatum_t::middle_right);
+    }
+
+    void drawStation() {
+        header(selectedStation, true, SCREEN_STATIONS);
+        const HeardStation* found = nullptr;
+        for (const HeardStation& station : heardStations) if (station.packet.sender == selectedStation) found = &station;
+        if (found == nullptr) {
+            centered("No longer in the last " + String(HEARD_STATIONS_MAX), 160, FONT_BOLD);
+            return;
+        }
+        const HeardStation& station = *found;
+        const String ago = heardAgo(station);
+        int y = HEADER_H + 14;
+        infoRow(y, "Heard", ago == "now" ? ago : ago + " ago");
+        drawStationSymbol(y += INFO_ROW_H, station);
+        infoRow(y += INFO_ROW_H, "Distance", distanceTo(station));
+        infoRow(y += INFO_ROW_H, "Course to it", courseTo(station));
+        infoRow(y += INFO_ROW_H, "Pos", station.hasPosition ? String(station.latitude, 4) + "  " + String(station.longitude, 4) : String("---"));
+        infoRow(y += INFO_ROW_H, "Moving", station.speed > 0 ? String(station.speed) + " km/h  " + String(station.course) + " " + TinyGPSPlus::cardinal(station.course) : String("---"));
+        infoRow(y += INFO_ROW_H, "Altitude", station.altitude != 0 ? String(station.altitude) + " m" : String("---"));
+        infoRow(y += INFO_ROW_H, "Signal", String(station.packet.rssi) + " dBm  " + String(station.packet.snr, 1) + " dB");
+        infoRow(y += INFO_ROW_H, "Path", station.packet.path == "" ? String("Direct") : station.packet.path);
+        infoRow(y += INFO_ROW_H, "Last", packetType(station.packet));
+        canvas.drawFastHLine(MARGIN, y + 11, SCREEN_W - 2 * MARGIN, BLACK_);
+        y += 23;                                    // two lines: comment, status or one of each
+        const bool both = station.comment != "" && station.status != "";
+        if (station.comment != "") y = wrappedText(station.comment, MARGIN, y, SCREEN_W - 2 * MARGIN, 18, both ? 1 : 2, FONT_TEXT);
+        if (station.status != "") wrappedText(station.status, MARGIN, y, SCREEN_W - 2 * MARGIN, 18, both ? 1 : 2, FONT_TEXT);
+        const String callsign = selectedStation;
+        enterAction = [callsign]() {
+            if (callsignReady()) sendMessageTo(callsign, SCREEN_STATION);
+        };
+        button(MARGIN, 285, SCREEN_W - 2 * MARGIN, 31, "Send message", enterAction, true);
+    }
+
+    // ------------------------------------------------------------ reports
+
+    const char* const reportNames[REPORT_COUNT] = {"Weather", "Hospital", "Police", "Fire station"};
+
+    void requestSelectedReport() {
+        if (!callsignReady()) return;
+        const String problem = requestReport(selectedReport);
+        if (problem != "") toast(problem);
+        needsDraw = true;
+    }
+
+    void drawReports() {
+        header("Reports", true, SCREEN_APRS_MENU);
+        std::vector<Item> items;
+        for (int i = 0; i < REPORT_COUNT; i++) {
+            items.push_back({reportNames[i], reportState(reports[i]), [i]() {
+                selectedReport = i;
+                go(SCREEN_REPORT);
+            }});
+        }
+        list(items);
+        wrappedText("Answers come back only if an iGate near you also transmits to LoRa. They are saved in Messages too.", MARGIN, 195, SCREEN_W - 2 * MARGIN, 20, 5, FONT_TEXT);
+    }
+
+    void drawReport() {
+        const Report& report = reports[selectedReport];
+        header(report.name, true, SCREEN_REPORTS);
+        infoRow(46, "Asked to", report.service);
+        infoRow(68, "State", report.waiting || !report.lines.empty() ? reportState(report) : String("Not requested yet"));
+        canvas.drawFastHLine(MARGIN, 82, SCREEN_W - 2 * MARGIN, BLACK_);
+        int y = 97;
+        if (report.waiting && !report.lines.empty()) {
+            text("Previous answer, " + elapsed(report.answerTime), MARGIN, y, FONT_BOLD);
+            y += 20;
+        }
+        const int lineH = 19;
+        for (const String& line : report.lines) {   // very long answers are complete in Messages
+            const int freeLines = (240 - y) / lineH;
+            if (freeLines < 1) break;
+            y = wrappedText(line, MARGIN, y, SCREEN_W - 2 * MARGIN, lineH, freeLines, FONT_TEXT) + 3;
+        }
+        centered("Uses your last beacon", 248, FONT_TEXT);
+        centered("heard by an iGate", 265, FONT_TEXT);
+        enterAction = requestSelectedReport;
+        button(MARGIN, 281, SCREEN_W - 2 * MARGIN, 35, "Request", enterAction, true);
     }
 
     // ------------------------------------------------------------ editor
@@ -814,6 +965,16 @@ namespace EPAPER_UI {
     // ------------------------------------------------------------ navigation
 
     String getLiveData() {
+        if (screen == SCREEN_STATIONS || screen == SCREEN_STATION) {
+            String ages = String(heardCounter);
+            for (const HeardStation& station : heardStations) ages += "," + heardAgo(station);
+            return ages;
+        }
+        if (screen == SCREEN_REPORTS || screen == SCREEN_REPORT) {
+            String states = String(reportCounter);
+            for (const Report& report : reports) states += "," + reportState(report);
+            return states;
+        }
         if (screen != SCREEN_LAUNCHER && screen != SCREEN_APRS) return "";
         String data = Utils::createTimeString(now()).substring(0, 5) + String(batteryLevel()) + currentBeacon->callsign + String(MSG_Utils::getNumAPRSMessages());
         if (screen == SCREEN_APRS) {
@@ -852,6 +1013,10 @@ namespace EPAPER_UI {
             case SCREEN_THURSDAY:       drawThursday(); break;
             case SCREEN_EDITOR:         drawEditor(); break;
             case SCREEN_CONFIRM:        drawConfirm(); break;
+            case SCREEN_STATIONS:       drawStations(); break;
+            case SCREEN_STATION:        drawStation(); break;
+            case SCREEN_REPORTS:        drawReports(); break;
+            case SCREEN_REPORT:         drawReport(); break;
         }
         if (toastVisible) drawToast();
         present();
@@ -1068,12 +1233,23 @@ namespace EPAPER_UI {
         if (TDeckPro_Board::lightSleep(sleepTime)) wake();
     }
 
-    // next stages of this board
-    void stationHeard(const APRSPacket& packet) {}
-    void messageReceived(const String& sender, const String& message) {}
+    void stationHeard(const APRSPacket& packet) {
+        addStation(packet);
+    }
+
+    void messageReceived(const String& sender, const String& message) {
+        const uint32_t before = reportCounter;
+        messageAnswer(sender, message);
+        if (reportCounter != before && screen == SCREEN_REPORT) needsDraw = true;
+    }
 
     void weatherReceived(const String& place, const String& summary, const String& temperature, const String& pressure, const String& humidity, const String& wind) {
-        toast(place + ": " + summary + ", " + temperature + ", " + pressure + ", " + humidity + ", " + wind);
+        weatherAnswer(place, summary, temperature, pressure, humidity, wind);
+        if (screen == SCREEN_REPORTS || screen == SCREEN_REPORT) {
+            needsDraw = true;
+        } else {
+            toast("Weather report received");
+        }
     }
 
     void showPoweredOff() {

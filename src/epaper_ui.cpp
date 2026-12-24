@@ -36,6 +36,7 @@
 #include "t5s3_board.h"
 #include "lora_utils.h"
 #include "epaper_ui.h"
+#include "epaper_data.h"
 #include "msg_utils.h"
 #include "display.h"
 #include "TimeLib.h"
@@ -51,10 +52,7 @@
 #define KEY_H               78
 #define MESSAGES_PER_PAGE   7
 #define APRS_MSG_MAX        67
-#define HEARD_STATIONS_MAX  10
 #define RTC_SYNC_TIME       (24 * 60 * 60 * 1000UL)
-#define REPORT_WAIT_TIME    (2 * 60 * 1000)     // after this "No answer" is shown
-#define REPORT_LATE_TIME    (10 * 60 * 1000)    // and until this a late answer is still accepted
 #define TOAST_TIME          3000
 #define GPS_WINDOW_MAX      1500        // max time awake waiting for a fresh GPS position
 
@@ -210,39 +208,6 @@ struct Choice {
     std::function<void(int)> done;
 };
 
-struct HeardStation {
-    APRSPacket  packet;             // last one received
-    uint32_t    time;
-    bool        hasPosition;        // position and comment are kept when other kinds of packets arrive
-    float       latitude;
-    float       longitude;
-    int         speed;
-    int         course;
-    int         altitude;
-    String      symbol;
-    String      overlay;
-    String      comment;
-    String      status;
-};
-
-enum ReportType { REPORT_WEATHER, REPORT_HOSPITAL, REPORT_POLICE, REPORT_FIRE, REPORT_COUNT, REPORT_EMAIL = REPORT_COUNT, REPORT_NONE };
-
-struct Report {
-    const char* name;
-    const char* service;
-    const char* query;
-    bool        waiting;            // requested and not answered yet
-    uint32_t    requestTime;
-    uint32_t    answerTime;
-    std::vector<String> lines;      // last answer, empty = never answered
-};
-
-Report reports[REPORT_COUNT] = {
-    {"Weather",                 "CE2RXU-15",    "wrl",          false, 0, 0, {}},
-    {"Nearest hospital",        "9M2PJU-4",     "hospital",     false, 0, 0, {}},
-    {"Nearest police",          "9M2PJU-4",     "police",       false, 0, 0, {}},
-    {"Nearest fire station",    "9M2PJU-4",     "fire_station", false, 0, 0, {}}
-};
 Screen          stationsBackScreen  = SCREEN_APRS_MENU;     // the list opens from two screens
 uint32_t        lastRtcSync         = 0;        // 0 = not yet since the board started
 uint8_t         selectedReport      = 0;
@@ -260,11 +225,6 @@ int             savedMailPage       = 0;
 int             savedMailIndex      = 0;
 int             knownMails          = 0;
 bool            lastArrivalIsMail   = false;    // for the sleeping screen
-
-uint32_t        reportCounter       = 0;
-uint8_t         botRequest          = REPORT_NONE;      // the 9M2PJU-4 answers do not say what they answer: one request at a time
-uint32_t        botRequestTime      = 0;
-bool            botAnswered         = true;
 
 const uint8_t   lightLevels[]       = {0, 20, 90, 255};
 const char*     lightNames[]        = {"Off", "Low", "Mid", "Max"};
@@ -289,8 +249,6 @@ int             messageIndex        = 0;
 int             knownMessages       = 0;
 uint8_t         keyboardLayer       = 0;        // 0 = lower case, 1 = upper case, 2 = symbols
 
-std::vector<HeardStation> heardStations;         // newest first
-uint32_t        heardCounter        = 0;
 String          selectedStation     = "";
 
 bool            touchDown           = false;
@@ -314,6 +272,8 @@ uint32_t        nextGpsRead         = 0;
 uint32_t        gpsWindowStart      = 0;
 bool            gpsWindowOpen       = false;
 
+
+using namespace EPAPER_Data;
 
 namespace EPAPER_UI {
 
@@ -1037,18 +997,6 @@ namespace EPAPER_UI {
         beaconChanged();
     }
 
-    const char* miceName(const String& code) {      // APRS101 chapter 10: message bits A/B/C
-        if (code == "111") return "Off duty";
-        if (code == "110") return "En route";
-        if (code == "101") return "In service";
-        if (code == "100") return "Returning";
-        if (code == "011") return "Committed";
-        if (code == "010") return "Special";
-        if (code == "001") return "Priority";
-        if (code == "000") return "EMERGENCY";
-        return "?";
-    }
-
     void editMicE() {
         static const char* codes[]  = {"", "111", "110", "101", "100", "011", "010", "001", "000"};
         int current = 0;
@@ -1414,73 +1362,7 @@ namespace EPAPER_UI {
     // ------------------------------------------------------------ stations
 
     void stationHeard(const APRSPacket& packet) {
-        if (packet.header != "") return;            // 3rd party: an iGate sent it, the station itself was not heard (report services)
-        HeardStation station = {};
-        for (size_t i = 0; i < heardStations.size(); i++) {
-            if (heardStations[i].packet.sender != packet.sender) continue;
-            station = heardStations[i];
-            heardStations.erase(heardStations.begin() + i);
-            break;
-        }
-        station.packet  = packet;
-        station.time    = millis();
-        if ((packet.type == 0 || packet.type == 4) && (packet.latitude != 0 || packet.longitude != 0)) {    // GPS or Mic-E
-            station.hasPosition = true;
-            station.latitude    = packet.latitude;
-            station.longitude   = packet.longitude;
-            station.speed       = packet.speed;
-            station.course      = packet.course;
-            station.altitude    = packet.altitude;
-            station.symbol      = packet.symbol;
-            station.overlay     = packet.overlay;
-            if (packet.payload != "") station.comment = packet.payload;     // trackers do not send it in every beacon
-        } else if (packet.type == 2) {
-            station.status = packet.payload;
-        }
-        heardStations.insert(heardStations.begin(), station);
-        if (heardStations.size() > HEARD_STATIONS_MAX) heardStations.pop_back();
-        heardCounter++;
-    }
-
-    String elapsed(uint32_t since) {
-        uint32_t minutes = (millis() - since) / 60000;
-        if (minutes == 0) return "now";
-        if (minutes < 60) return String(minutes) + " min";
-        if (minutes < 48 * 60) return String(minutes / 60) + " h";
-        return String(minutes / (24 * 60)) + " d";
-    }
-
-    String heardAgo(const HeardStation& station) {
-        return elapsed(station.time);
-    }
-
-    bool distanceKnown(const HeardStation& station) {       // without our own position the distance makes no sense
-        return station.hasPosition && gps.location.isValid();
-    }
-
-    String distanceTo(const HeardStation& station) {
-        if (!distanceKnown(station)) return "---";
-        double meters = TinyGPSPlus::distanceBetween(gps.location.lat(), gps.location.lng(), station.latitude, station.longitude);
-        if (meters < 1000) return String(meters, 0) + " m";
-        return String(meters / 1000.0, meters < 100000 ? 1 : 0) + " km";
-    }
-
-    String courseTo(const HeardStation& station) {
-        if (!distanceKnown(station)) return "---";
-        double course = TinyGPSPlus::courseTo(gps.location.lat(), gps.location.lng(), station.latitude, station.longitude);
-        return String(course, 0) + " " + TinyGPSPlus::cardinal(course);
-    }
-
-    String packetType(const APRSPacket& packet) {
-        switch (packet.type) {
-            case 0:     return "Position";
-            case 1:     return "Message to " + packet.addressee;
-            case 2:     return "Status";
-            case 3:     return "Telemetry";
-            case 4:     return String("Mic-E: ") + miceName(packet.miceType);
-            case 5:     return "Object";
-            default:    return "Other";
-        }
+        addStation(packet);
     }
 
     void drawStations() {
@@ -1571,68 +1453,26 @@ namespace EPAPER_UI {
 
     // ------------------------------------------------------------ reports
 
-    bool botBusy() {
-        return !botAnswered && millis() - botRequestTime < REPORT_WAIT_TIME;
-    }
-
-    void botRequested(uint8_t type) {
-        botRequest      = type;
-        botRequestTime  = millis();
-        botAnswered     = false;
-    }
-
     void weatherReceived(const String& place, const String& summary, const String& temperature, const String& pressure, const String& humidity, const String& wind) {
-        Report& report      = reports[REPORT_WEATHER];
-        report.waiting      = false;
-        report.answerTime   = millis();
-        report.lines        = {place, summary, "Temperature: " + temperature, "Pressure: " + pressure, "Humidity: " + humidity, "Wind: " + wind};
-        reportCounter++;
+        weatherAnswer(place, summary, temperature, pressure, humidity, wind);
         if (screen != SCREEN_REPORTS && screen != SCREEN_REPORT) toast("Weather report received");
-        MSG_Utils::saveNewMessage(0, report.service, "WX " + place + ": " + summary + ", " + temperature + ", " + pressure + ", " + humidity + ", wind " + wind);
     }
 
     void messageReceived(const String& sender, const String& message) {
-        if (sender != "9M2PJU-4" || botRequest == REPORT_NONE || millis() - botRequestTime > REPORT_LATE_TIME) return;
-        bool firstPart = !botAnswered;
-        botAnswered = true;
-        if (botRequest >= REPORT_COUNT) return;         // answer to the email request: only a message
-        Report& report = reports[botRequest];
-        if (firstPart) report.lines.clear();
-        for (const String& line : report.lines) if (line == message) return;        // repeated
-        if (report.lines.size() < 6) report.lines.push_back(message);               // long answers come in more than one message
-        report.waiting      = false;
-        report.answerTime   = millis();
-        reportCounter++;
+        messageAnswer(sender, message);
     }
 
-    String reportState(const Report& report) {
-        if (report.waiting) return millis() - report.requestTime < REPORT_WAIT_TIME ? "Waiting..." : "No answer";
-        if (report.lines.empty()) return "";
-        String ago = elapsed(report.answerTime);
-        return ago == "now" ? ago : ago + " ago";
-    }
-
-    void requestReport() {
-        Report& report = reports[selectedReport];
+    void requestSelectedReport() {
         if (callsignMissing()) {
             toast("Set your callsign first: APRS > Menu > Configuration");
             return;
         }
-        if (report.waiting && millis() - report.requestTime < REPORT_WAIT_TIME) {
-            toast("Already requested, waiting for the answer");
-            return;
+        const String problem = requestReport(selectedReport);
+        if (problem != "") {
+            toast(problem);
+        } else {
+            drawScreen();
         }
-        if (selectedReport != REPORT_WEATHER) {
-            if (botBusy()) {
-                toast("Wait for the previous answer from 9M2PJU-4");
-                return;
-            }
-            botRequested(selectedReport);
-        }
-        report.waiting      = true;
-        report.requestTime  = millis();
-        MSG_Utils::addToOutputBuffer(0, report.service, report.query);
-        drawScreen();
     }
 
     void drawReports() {
@@ -1661,7 +1501,7 @@ namespace EPAPER_UI {
         for (const String& line : report.lines) y = wrappedText(line, MARGIN + 8, y, SCREEN_W - 2 * MARGIN - 16, 44, 4, &fonts::FreeSans18pt7b) + 14;
         epd.fillRect(0, 780, SCREEN_W, SCREEN_H - 780, WHITE_);     // very long answers are complete in Messages
         text("Position used: your last beacon heard by an iGate", SCREEN_W / 2, 820, &fonts::FreeSans9pt7b, lgfx::textdatum_t::middle_center);
-        button(MARGIN, 864, SCREEN_W - 2 * MARGIN, 76, "Request", requestReport, true);
+        button(MARGIN, 864, SCREEN_W - 2 * MARGIN, 76, "Request", requestSelectedReport, true);
     }
 
     // ------------------------------------------------------------ winlink
