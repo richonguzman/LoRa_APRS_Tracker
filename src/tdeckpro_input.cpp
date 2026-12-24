@@ -91,6 +91,7 @@ uint32_t    lastTouchReport     = 0;
 bool        tapPending          = false;
 int16_t     tapX                = 0;
 int16_t     tapY                = 0;
+uint32_t    activityTime        = 0;
 
 void IRAM_ATTR onTouchInterrupt() {
     touchInterrupt = true;
@@ -139,6 +140,7 @@ namespace TDeckPro_Input {
     }
 
     void keyPressed(uint8_t number) {
+        activityTime = millis();
         if (keyboardLight) setKeyboardLight(true);
         const uint8_t modifier = modifierOf(number);
         backspaceHeld = number == KEY_NUMBER_BACKSPACE;
@@ -287,6 +289,7 @@ namespace TDeckPro_Input {
         int16_t x = 0, y = 0;
         if (readReport(down, x, y)) {
             lastTouchReport = millis();
+            if (down) activityTime = millis();
             if (down && !fingerDown) {
                 tapX        = constrain(x, 0, 239);
                 tapY        = constrain(y, 0, 319);
@@ -344,6 +347,32 @@ namespace TDeckPro_Input {
         if (latchedModifiers & MOD_SYM)     return "sym";
         if (latchedModifiers & MOD_SHIFT)   return "shift";
         return "";
+    }
+
+    uint32_t lastActivity() {
+        return activityTime;
+    }
+
+    void allowLight(bool allowed) {
+        setKeyboardLight(allowed && keyboardLight);
+    }
+
+    bool fingerOnDisplay() {
+        if (touchType == TOUCH_NONE) return false;
+        for (int i = 0; i < 8; i++) {
+            bool down = false;
+            int16_t x, y;
+            if (readReport(down, x, y) && down) return true;
+            delay(10);
+        }
+        return false;
+    }
+
+    void touchOff() {
+        const uint8_t off3530[] = {0xD0, 0x00, 0x22, 0xAB};
+        const uint8_t off328[]  = {0xD1, 0x05};
+        if (touchType == TOUCH_CST3530) touchWrite(off3530, 4);
+        if (touchType == TOUCH_CST328)  touchWrite(off328, 2);
     }
 
     const char* touchChip() {

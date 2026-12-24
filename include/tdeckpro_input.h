@@ -34,6 +34,10 @@ namespace TDeckPro_Input {
     bool        readTap(int16_t& x, int16_t& y);    // new touch, in pixels of the display
     void        discard(bool keysToo);              // what is waiting to be read
     const char* modifier();                         // modifier waiting for the next key: "shift", "sym", "alt" or ""
+    uint32_t    lastActivity();                     // millis() of the last key or touch
+    void        allowLight(bool allowed);           // keyboard light, off while the screen sleeps
+    bool        fingerOnDisplay();                  // asks the touch chip for a moment
+    void        touchOff();                         // before power off
     const char* touchChip();
     bool        keyboardFound();
 

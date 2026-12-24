@@ -26,12 +26,14 @@
 #include <Wire.h>
 #include <SPI.h>
 #include "tdeckpro_board.h"
+#include "tdeckpro_input.h"
 #include "bq_power.h"
 
 #define DRV2605_ADDR        0x5A        // vibration driver, only in V1.1
 
 extern logging::Logger  logger;
 extern bool             disableGPS;
+extern bool             operationDone;
 
 bool    boardIsV11      = false;
 
@@ -114,7 +116,48 @@ namespace TDeckPro_Board {
         digitalWrite(BOARD_MOTOR_PIN, LOW);
     }
 
+    bool lightSleep(uint32_t milliseconds) {
+        const gpio_num_t dio1       = (gpio_num_t)RADIO_DIO1_PIN;
+        const gpio_num_t inputs[]   = {(gpio_num_t)BOARD_BOOT_PIN, (gpio_num_t)KEYBOARD_INT, (gpio_num_t)TOUCH_INT_PIN};
+
+        // pins that must keep their level while sleeping (LoRa and its power above all, or the radio stops listening)
+        const uint8_t keepPins[] = {BOARD_LORA_EN, BOARD_GPS_EN, BOARD_MODEM_EN, RADIO_RST_PIN, RADIO_CS_PIN, RADIO_DIO1_PIN, RADIO_BUSY_PIN,
+                                    EPD_CS, BOARD_SDCARD_CS, TOUCH_RST_V10, TOUCH_RST_V11, TOUCH_INT_PIN, KEYBOARD_INT, KEYBOARD_LED,
+                                    BOARD_MOTOR_PIN, BOARD_BOOT_PIN, BOARD_I2C_SDA, BOARD_I2C_SCL, GPS_RX, GPS_TX};
+        for (uint8_t pin : keepPins) gpio_sleep_sel_dis((gpio_num_t)pin);
+        if (boardIsV11) gpio_sleep_sel_dis((gpio_num_t)EPD_RST_V11);
+
+        bool userWake = false;
+        gpio_intr_disable(dio1);                    // level wake up would fire the RadioLib interrupt nonstop
+        gpio_intr_disable((gpio_num_t)TOUCH_INT_PIN);
+        if (!operationDone && digitalRead(RADIO_DIO1_PIN) == LOW) {
+            gpio_wakeup_enable(dio1, GPIO_INTR_HIGH_LEVEL);
+            for (gpio_num_t pin : inputs) {
+                if (digitalRead(pin) == HIGH) gpio_wakeup_enable(pin, GPIO_INTR_LOW_LEVEL);     // already low would never sleep
+            }
+            esp_sleep_enable_gpio_wakeup();
+            esp_sleep_enable_timer_wakeup(milliseconds * 1000ULL);
+
+            esp_light_sleep_start();
+
+            userWake = esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_GPIO && digitalRead(RADIO_DIO1_PIN) == LOW;
+            esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
+            gpio_wakeup_disable(dio1);
+            for (gpio_num_t pin : inputs) gpio_wakeup_disable(pin);
+        }
+        gpio_set_intr_type(dio1, GPIO_INTR_POSEDGE);
+        gpio_set_intr_type((gpio_num_t)TOUCH_INT_PIN, GPIO_INTR_NEGEDGE);
+        if (digitalRead(RADIO_DIO1_PIN) == HIGH) operationDone = true;     // the rising edge happened while sleeping
+        gpio_intr_enable(dio1);
+        gpio_intr_enable((gpio_num_t)TOUCH_INT_PIN);
+
+        // neither a key nor BOOT: it must be a finger, not only a pulse of the touch chip
+        if (userWake && digitalRead(BOARD_BOOT_PIN) == HIGH && digitalRead(KEYBOARD_INT) == HIGH) return TDeckPro_Input::fingerOnDisplay();
+        return userWake;
+    }
+
     void prepareDeepSleep() {
+        TDeckPro_Input::touchOff();
         digitalWrite(KEYBOARD_LED, LOW);
         if (boardIsV11) digitalWrite(TOUCH_RST_V10, LOW);       // backlight
         for (uint8_t pin : railPins) {

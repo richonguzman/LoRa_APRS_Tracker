@@ -56,6 +56,7 @@
 #define LIVE_INTERVAL       10000       // min time between refreshes of the screens with changing data
 #define TOAST_TIME          4000
 #define TEST_BOX            30
+#define GPS_WINDOW_MAX      1500        // max time awake waiting for a fresh GPS position
 
 #define BLACK_              0x000000u    // rgb888
 #define WHITE_              0xFFFFFFu
@@ -71,6 +72,9 @@ extern uint32_t                 lastTxTime;
 extern bool                     disableGPS;
 extern bool                     sendUpdate;
 extern bool                     digipeaterActive;
+extern bool                     bluetoothActive;
+extern bool                     operationDone;
+extern bool                     transmitFlag;
 extern String                   versionNumber;
 extern String                   versionDate;
 extern std::vector<String>      loadedAPRSMessages;
@@ -125,8 +129,23 @@ struct Confirm {
     std::function<void()> action;
 };
 
+const uint16_t  sleepTimes[]        = {30, 60, 300, 0};         // seconds, 0 = never
+const char*     sleepNames[]        = {"30 s", "1 min", "5 min", "Never"};
+const uint8_t   gpsIntervals[]      = {10, 30, 60};             // seconds
+
 Preferences     preferences;
 bool            vibration           = true;
+uint8_t         sleepIndex          = 0;
+uint8_t         gpsIntervalIndex    = 1;
+
+bool            asleep              = false;
+uint32_t        lastActivity        = 0;
+uint32_t        sleepStart          = 0;
+bool            usbPresent          = true;
+uint32_t        lastUsbCheck        = 0;
+uint32_t        nextGpsRead         = 0;
+uint32_t        gpsWindowStart      = 0;
+bool            gpsWindowOpen       = false;
 
 bool            uiStarted           = false;
 bool            needsDraw           = false;            // drawn once at the end of the loop, whatever changed
@@ -323,7 +342,7 @@ namespace EPAPER_UI {
     }
 
     void toast(const String& value) {               // it does not stop the tracker
-        if (value == "") return;
+        if (asleep || value == "") return;
         toastText       = value;
         toastTime       = millis();
         toastVisible    = true;
@@ -473,6 +492,16 @@ namespace EPAPER_UI {
                     restart("GPS changed");
                 });
             }},
+            {"GPS check asleep", String(gpsIntervals[gpsIntervalIndex]) + " s", []() {
+                gpsIntervalIndex = (gpsIntervalIndex + 1) % sizeof(gpsIntervals);
+                preferences.putUChar("gpsInterval", gpsIntervalIndex);
+                needsDraw = true;
+            }},
+            {"Sleep after", sleepNames[sleepIndex], []() {
+                sleepIndex = (sleepIndex + 1) % (sizeof(sleepTimes) / sizeof(sleepTimes[0]));
+                preferences.putUChar("sleep", sleepIndex);
+                needsDraw = true;
+            }},
             {"Vibrate on message", vibration ? "On" : "Off", []() {
                 vibration = !vibration;
                 preferences.putBool("vibration", vibration);
@@ -480,12 +509,15 @@ namespace EPAPER_UI {
                 needsDraw = true;
             }},
             {"Battery", BATTERY_Utils::getBatteryInfoVoltage() + " V  " + String(BQ_Power::batteryCurrent()) + " mA", nullptr},
-            {"Board", TDeckPro_Board::isV11() ? "V1.1" : "V1.0", nullptr},
             {"Test keyboard, touch", "", []() { go(SCREEN_TEST); }},
-            {"Web configuration", "", openWebConfig},
-            {"Restart", "", []() { askConfirm("Restart", "Restart the tracker?", []() { restart("See you soon"); }); }},
-            {"Power off", "", []() { askConfirm("Power off", "LoRa and GPS stop too. Press BOOT to start again.", []() { POWER_Utils::shutdown(); }); }}
+            {"Web configuration", "", openWebConfig}
         });
+        button(MARGIN, 286, 108, 30, "Restart", []() {
+            askConfirm("Restart", "Restart the tracker?", []() { restart("See you soon"); });
+        });
+        button(SCREEN_W - MARGIN - 108, 286, 108, 30, "Power off", []() {
+            askConfirm("Power off", "LoRa and GPS stop too. Press BOOT to start again.", []() { POWER_Utils::shutdown(); });
+        }, true);
     }
 
     void sendBeacon() {
@@ -758,7 +790,7 @@ namespace EPAPER_UI {
         centered("Shift or sym: tap or hold", 236, FONT_TEXT);
         centered("Alt + B: keyboard light", 254, FONT_TEXT);
         centered("Arrow or BOOT: exit", 272, FONT_TEXT);
-        centered(String("Touch chip ") + TDeckPro_Input::touchChip(), 305, FONT_TEXT);
+        centered(String(TDeckPro_Board::isV11() ? "V1.1  " : "V1.0  ") + TDeckPro_Input::touchChip(), 305, FONT_TEXT);
         if (testX >= 0) {
             canvas.drawFastHLine(testX - 8, testY, 17, BLACK_);
             canvas.drawFastVLine(testX, testY - 8, 17, BLACK_);
@@ -875,11 +907,69 @@ namespace EPAPER_UI {
         }
     }
 
+    // ------------------------------------------------------------ sleep
+
+    void drawSleepScreen() {
+        const int messages = MSG_Utils::getNumAPRSMessages();
+        if (messages > 0) MSG_Utils::loadMessagesFromMemory(0);
+        canvas.fillScreen(WHITE_);
+        centered("LoRa APRS", 34, FONT_HUGE);
+        centered("Tracker", 68, FONT_HUGE);
+        canvas.drawFastHLine(60, 92, SCREEN_W - 120, BLACK_);
+        if (callsignMissing()) {
+            centered("NO CALLSIGN", 120, FONT_BIG);
+        } else {
+            centered(currentBeacon->callsign, 120, FONT_HUGE);
+        }
+        centered("Sleeping, LoRa listening", 150, FONT_TEXT);
+        if (messages > 0 && loadedAPRSMessages.size() > 0) {
+            const String& message   = loadedAPRSMessages.back();
+            const int comma         = message.indexOf(",");
+            String body             = message.substring(comma + 1);
+            body.trim();
+            canvas.drawFastHLine(MARGIN, 168, SCREEN_W - 2 * MARGIN, BLACK_);
+            text(message.substring(0, comma), MARGIN, 184, FONT_BOLD);
+            text(String(messages) + " saved", SCREEN_W - MARGIN, 184, FONT_TEXT, lgfx::textdatum_t::middle_right);
+            wrappedText(body, MARGIN, 208, SCREEN_W - 2 * MARGIN, 20, 4, FONT_TEXT);
+        }
+        centered("Press any key or touch", 306, FONT_TEXT);
+        present(true);
+    }
+
+    void goToSleep() {
+        logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "TDeckPro", "Screen sleeping");
+        asleep          = true;
+        toastVisible    = false;
+        TDeckPro_Input::allowLight(false);
+        drawSleepScreen();
+        TDeckPro_Input::discard(true);
+        sleepStart      = millis();
+        setCpuFrequencyMhz(80);
+        nextGpsRead     = millis() + gpsIntervals[gpsIntervalIndex] * 1000;
+        gpsWindowOpen   = false;
+        lastUsbCheck    = 0;
+    }
+
+    void wake() {
+        setCpuFrequencyMhz(240);
+        asleep          = false;
+        bootButtonHeld  = true;
+        toastText       = "";
+        TDeckPro_Input::allowLight(true);
+        partialRefreshes = FULL_REFRESH_EVERY;
+        drawScreen();
+        TDeckPro_Input::discard(true);              // this key or touch only wakes the screen
+        lastActivity    = millis();
+        logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "TDeckPro", "Screen awake");
+    }
+
     // ------------------------------------------------------------ public
 
     void begin() {
         preferences.begin("tdeckpro", false);
-        vibration = preferences.getBool("vibration", true);
+        vibration           = preferences.getBool("vibration", true);
+        sleepIndex          = min<uint8_t>(preferences.getUChar("sleep", 0), sizeof(sleepTimes) / sizeof(sleepTimes[0]) - 1);
+        gpsIntervalIndex    = min<uint8_t>(preferences.getUChar("gpsInterval", 1), sizeof(gpsIntervals) - 1);
         panel = new GxEPD2_310_GDEQ031T10(EPD_CS, EPD_DC, TDeckPro_Board::isV11() ? EPD_RST_V11 : -1, EPD_BUSY);
         panel->selectSPI(SPI, SPISettings(4000000, MSBFIRST, SPI_MODE0));       // same bus as LoRa
         panel->init(0, true, 20, false);
@@ -900,21 +990,41 @@ namespace EPAPER_UI {
         BATTERY_Utils::monitor();
         partialRefreshes = FULL_REFRESH_EVERY;
         drawScreen();
+        lastActivity    = millis();
     }
 
     void loop() {
         const int messages = MSG_Utils::getNumAPRSMessages();
         if (messages != knownMessages) {
             if (messages > knownMessages && vibration) TDeckPro_Board::vibrate();
+            if (asleep && messages > knownMessages) {      // only a message for us changes the sleeping screen
+                setCpuFrequencyMhz(240);
+                drawSleepScreen();
+                setCpuFrequencyMhz(80);
+            }
             knownMessages = messages;
             if (screen == SCREEN_MESSAGE_LIST && messages > 0) MSG_Utils::loadMessagesFromMemory(0);
             if (screen == SCREEN_MESSAGE_LIST || screen == SCREEN_MESSAGES || screen == SCREEN_APRS || screen == SCREEN_LAUNCHER || screen == SCREEN_APRS_MENU) needsDraw = true;
         }
 
         const bool pressed = TDeckPro_Board::bootButtonPressed();
-        if (pressed && !bootButtonHeld) go(SCREEN_LAUNCHER);
+        const bool newPress = pressed && !bootButtonHeld;
         bootButtonHeld = pressed;
+        if (asleep) {
+            TDeckPro_Input::poll();
+            if (newPress || TDeckPro_Input::lastActivity() > sleepStart) wake();
+            return;
+        }
+        if (newPress) {
+            lastActivity = millis();
+            if (screen == SCREEN_LAUNCHER) {        // BOOT goes to the launcher, and from there to sleep
+                goToSleep();
+                return;
+            }
+            go(SCREEN_LAUNCHER);
+        }
         readInputs();
+        lastActivity = max(lastActivity, TDeckPro_Input::lastActivity());
 
         if (toastVisible && millis() - toastTime > TOAST_TIME) {
             toastVisible    = false;
@@ -925,10 +1035,40 @@ namespace EPAPER_UI {
             needsDraw       = getLiveData() != liveData;
         }
         if (needsDraw) drawScreen();
+        if (sleepTimes[sleepIndex] != 0 && !bluetoothActive && millis() - lastActivity > sleepTimes[sleepIndex] * 1000UL) goToSleep();
+    }
+
+    void sleepIfPossible() {
+        if (!asleep || bluetoothActive || operationDone || transmitFlag) return;
+        if (MSG_Utils::hasMessagesToSend()) return;
+        if (lastUsbCheck == 0 || millis() - lastUsbCheck > 5000) {
+            usbPresent      = BQ_Power::usbConnected();
+            lastUsbCheck    = millis();
+        }
+        if (usbPresent) {               // light sleep closes the USB port: no logs, no upload
+            delay(10);
+            return;
+        }
+
+        const uint32_t interval = gpsIntervals[gpsIntervalIndex] * 1000;
+        if (!disableGPS && !gpsWindowOpen && (int32_t)(millis() - nextGpsRead) >= 0) {
+            gpsWindowOpen   = true;
+            gpsWindowStart  = millis();
+        }
+        if (gpsWindowOpen) {            // awake until the main loop has used a fresh position (all its sentences)
+            const uint32_t windowTime = millis() - gpsWindowStart;
+            const bool fresh = gps.location.isValid() && gps.location.age() + 250 < windowTime && gps.location.age() > 200;
+            if (!fresh && windowTime < GPS_WINDOW_MAX) return;
+            gpsWindowOpen   = false;
+            nextGpsRead     = gpsWindowStart + interval;
+        }
+        int32_t sleepTime = disableGPS ? interval : (int32_t)(nextGpsRead - millis());
+        if (MSG_Utils::hasAcksPending()) sleepTime = min(sleepTime, (int32_t)10000);
+        if (sleepTime < 20) return;
+        if (TDeckPro_Board::lightSleep(sleepTime)) wake();
     }
 
     // next stages of this board
-    void sleepIfPossible() {}
     void stationHeard(const APRSPacket& packet) {}
     void messageReceived(const String& sender, const String& message) {}
 
