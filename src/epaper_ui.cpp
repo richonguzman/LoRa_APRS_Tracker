@@ -212,14 +212,6 @@ Screen          stationsBackScreen  = SCREEN_APRS_MENU;     // the list opens fr
 uint32_t        lastRtcSync         = 0;        // 0 = not yet since the board started
 uint8_t         selectedReport      = 0;
 
-struct Mail {                       // mail being written: it is sent when it is complete
-    int     replyTo;                // mail number, 0 = new mail
-    String  addressee;
-    String  subject;
-    std::vector<String> lines;
-};
-
-Mail            mail;
 int             mailNumber          = 0;        // mail in the server
 int             savedMailPage       = 0;
 int             savedMailIndex      = 0;
@@ -1510,30 +1502,12 @@ namespace EPAPER_UI {
         return screen >= SCREEN_WINLINK && screen <= SCREEN_WL_ALIAS;
     }
 
-    void winlinkCommand(const String& command) {
-        String cleaned = command;
-        cleaned.replace("{", "(");              // "{" starts the ack number
-        MSG_Utils::addToOutputBuffer(1, "WLNK-1", cleaned);
-    }
-
-    void loadSavedMails() {
-        loadedWLNKMails.clear();
-        if (MSG_Utils::getNumWLNKMails() > 0) MSG_Utils::loadMessagesFromMemory(1);
-    }
-
-    void closeWinlinkSession() {            // only here: nothing is sent
-        MSG_Utils::cancelMessagesTo("WLNK-1");
-        lastChallengeTime   = 0;            // if not, the next login would repeat the old answer
-        winlinkStatus       = 0;
-    }
-
     void startWinlinkLogin() {
         if (callsignMissing()) {
             toast("Set your callsign first: APRS > Menu > Configuration");
             return;
         }
-        const String& password = Config.winlink.password;
-        if (password == "" || password == "NOPASS" || password == "ABCDEF") {       // default values
+        if (!winlinkPasswordSet()) {
             toast("Set your Winlink password first: Configuration > Mail");
             return;
         }
@@ -1626,23 +1600,12 @@ namespace EPAPER_UI {
     void writeMailLine() {
         String title = mail.replyTo > 0 ? "Reply to mail " + String(mail.replyTo) : String("Write mail");
         openEditor({title, "Line " + String(mail.lines.size() + 1), "", APRS_MSG_MAX, EDITOR_TEXT, false, "Add", mail.lines.empty() ? SCREEN_WL_MAILBOX : SCREEN_WL_COMPOSE, [](const String& value) {
-            for (const String& line : mail.lines) {
-                if (line == value) {                    // the output buffer discards repeated texts
-                    toast("That line is already in the mail");
-                    return;
-                }
+            if (!addMailLine(value)) {
+                toast("That line is already in the mail");
+                return;
             }
-            mail.lines.push_back(value);
             go(SCREEN_WL_COMPOSE);
         }});
-    }
-
-    bool validAddress(const String& value) {
-        for (size_t i = 0; i < value.length(); i++) {
-            char c = value[i];
-            if (!isalnum(c) && c != '-' && c != '.' && c != '@' && c != '_') return false;
-        }
-        return value.length() > 0;
     }
 
     void writeMail() {
@@ -1684,10 +1647,7 @@ namespace EPAPER_UI {
                 toast("The session is not open");
                 return;
             }
-            winlinkCommand(mail.replyTo > 0 ? "Y" + String(mail.replyTo) : "SP " + mail.addressee + " " + mail.subject);
-            for (const String& line : mail.lines) winlinkCommand(line);
-            winlinkCommand("/EX");
-            mail = {0, "", "", {}};
+            sendWrittenMail();
             go(SCREEN_WL_MAILBOX);
         }, true);
     }
@@ -1846,8 +1806,7 @@ namespace EPAPER_UI {
         if (!readyForBeacon()) return;
         openEditor({"Beacon + comment", "Comment for this beacon only", "", APRS_MSG_MAX, EDITOR_TEXT, false, "Send", SCREEN_EXTRAS, [](const String& value) {
             if (!readyForBeacon()) return;
-            String packet = APRSPacketLib::generateBase91GPSBeaconPacket(currentBeacon->callsign, "APLRT1", Config.path, currentBeacon->overlay, APRSPacketLib::encodeGPSIntoBase91(gps.location.lat(), gps.location.lng(), gps.course.deg(), gps.speed.knots(), currentBeacon->symbol, Config.sendAltitude, gps.altitude.feet(), sendStandingUpdate, currentBeacon->ambiguityLevel));
-            packet += value;
+            const String packet = commentBeaconPacket(value);
             go(SCREEN_EXTRAS);
             displayShow("<<< TX >>>", "", packet, 100);
             LoRa_Utils::sendNewPacket(packet);

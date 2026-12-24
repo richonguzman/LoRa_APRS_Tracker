@@ -26,7 +26,7 @@
 #define HEARD_STATIONS_MAX  10
 
 
-// Heard stations and reports: same data for the screens of the T5S3 E-Paper and the T-Deck Pro
+// Heard stations, reports, Winlink and extras: same data for the screens of the T5S3 E-Paper and the T-Deck Pro
 struct HeardStation {
     APRSPacket  packet;             // last one received
     uint32_t    time;
@@ -54,10 +54,18 @@ struct Report {
     std::vector<String> lines;      // last answer, empty = never answered
 };
 
+struct Mail {                       // mail being written: it is sent when it is complete
+    int     replyTo;                // mail number, 0 = new mail
+    String  addressee;
+    String  subject;
+    std::vector<String> lines;
+};
+
 extern std::vector<HeardStation> heardStations;     // newest first
 extern uint32_t heardCounter;                       // they change with every packet or answer, to know when to redraw
 extern Report   reports[REPORT_COUNT];
 extern uint32_t reportCounter;
+extern Mail     mail;
 
 
 namespace EPAPER_Data {
@@ -76,6 +84,16 @@ namespace EPAPER_Data {
     String      reportState(const Report& report);
     void        weatherAnswer(const String& place, const String& summary, const String& temperature, const String& pressure, const String& humidity, const String& wind);
     void        messageAnswer(const String& sender, const String& message);
+
+    void        winlinkCommand(const String& command);
+    void        closeWinlinkSession();              // only here: nothing is sent
+    bool        winlinkPasswordSet();
+    void        loadSavedMails();
+    bool        validAddress(const String& value);
+    bool        addMailLine(const String& line);    // false = already in the mail
+    void        sendWrittenMail();
+
+    String      commentBeaconPacket(const String& comment);
 
 }
 

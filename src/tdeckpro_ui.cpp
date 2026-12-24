@@ -41,6 +41,9 @@
 #include "display.h"
 #include "TimeLib.h"
 #include "utils.h"
+#include "lora_utils.h"
+#include "winlink_utils.h"
+#include "station_utils.h"
 
 // Same screens as the T5S3 E-Paper (epaper_ui.cpp), designed for 240x320 and with a real keyboard
 
@@ -56,6 +59,7 @@
 #define APRS_MSG_MAX        67
 #define FULL_REFRESH_EVERY  15          // partial refreshes leave some ghosting
 #define LIVE_INTERVAL       10000       // min time between refreshes of the screens with changing data
+#define WINLINK_INTERVAL    2000
 #define TOAST_TIME          4000
 #define TEST_BOX            30
 #define GPS_WINDOW_MAX      1500        // max time awake waiting for a fresh GPS position
@@ -70,10 +74,18 @@ extern TinyGPSPlus              gps;
 extern LoraType                 *currentLoRaType;
 extern uint8_t                  loraIndex;
 extern uint8_t                  myBeaconsIndex;
+extern int                      myBeaconsSize;
+extern bool                     statusUpdate;
+extern uint32_t                 statusTime;
+extern bool                     sendStartTelemetry;
 extern uint32_t                 lastTxTime;
 extern bool                     disableGPS;
 extern bool                     sendUpdate;
 extern bool                     digipeaterActive;
+extern bool                     sosActive;
+extern bool                     winlinkCommentState;
+extern uint8_t                  winlinkStatus;          // 0 = no session, 1-4 = login steps, 5 = logged
+extern std::vector<String>      loadedWLNKMails;
 extern bool                     bluetoothActive;
 extern bool                     operationDone;
 extern bool                     transmitFlag;
@@ -100,7 +112,10 @@ const lgfx::IFont* const FONT_HUGE      = &fonts::FreeSansBold18pt7b;
 enum Screen {
     SCREEN_LAUNCHER, SCREEN_SETTINGS, SCREEN_TEST, SCREEN_APP2, SCREEN_APP3, SCREEN_APP4, SCREEN_APRS, SCREEN_APRS_MENU, SCREEN_CONFIG,
     SCREEN_MESSAGES, SCREEN_MESSAGE_LIST, SCREEN_MESSAGE, SCREEN_THURSDAY, SCREEN_EDITOR, SCREEN_CONFIRM,
-    SCREEN_STATIONS, SCREEN_STATION, SCREEN_REPORTS, SCREEN_REPORT
+    SCREEN_STATIONS, SCREEN_STATION, SCREEN_REPORTS, SCREEN_REPORT, SCREEN_EXTRAS, SCREEN_CHOICE, SCREEN_CONFIG_STATION, SCREEN_CONFIG_SYMBOL,
+    SCREEN_CONFIG_BEACON, SCREEN_CONFIG_LORA, SCREEN_FREQUENCY, SCREEN_CONFIG_BATTERY, SCREEN_CONFIG_BLUETOOTH, SCREEN_CONFIG_MAIL,
+    SCREEN_WINLINK, SCREEN_WL_LOGIN, SCREEN_WL_MAILBOX, SCREEN_WL_MAIL, SCREEN_WL_COMPOSE, SCREEN_WL_SAVED, SCREEN_WL_SAVED_MAIL, SCREEN_WL_ALIAS,    // see winlinkScreen()
+    SCREEN_COUNT
 };
 
 struct Button {
@@ -114,15 +129,30 @@ struct Item {
     std::function<void()> action;       // nullptr = only information
 };
 
+enum EditorMode {
+    EDITOR_TEXT,
+    EDITOR_CALLSIGN,                    // only A-Z, 0-9 and "-"
+    EDITOR_NUMBER                       // the printed numbers, "." and "-" work without sym
+};
+
 struct Editor {
     String  title;
     String  label;
     String  text;
     size_t  maxLength;
-    bool    callsign;                   // only A-Z, 0-9 and "-"
+    EditorMode mode;
     String  enterLabel;
     Screen  backScreen;
     std::function<void(const String&)> done;
+    bool    allowEmpty;
+};
+
+struct Choice {
+    String  title;
+    std::vector<String> options;
+    int     current;
+    Screen  backScreen;
+    std::function<void(int)> done;
 };
 
 struct Confirm {
@@ -161,12 +191,19 @@ std::vector<std::function<void()>> numberedItems;       // opened also with the 
 std::function<void()> enterAction   = nullptr;          // main button of the screen: enter key
 Editor          editor;
 Confirm         confirmBox;
+Choice          choice;
+int             listPages[SCREEN_COUNT] = {};           // of the lists with more rows than the display
 int             messagePage         = 0;
 int             messageIndex        = 0;
 int             stationPage         = 0;
 String          selectedStation     = "";
 Screen          stationsBackScreen  = SCREEN_APRS_MENU;     // the list opens from two screens
 uint8_t         selectedReport      = 0;
+int             mailNumber          = 0;                // mail in the server
+int             savedMailPage       = 0;
+int             savedMailIndex      = 0;
+int             knownMails          = 0;
+bool            lastArrivalIsMail   = false;            // for the sleeping screen
 int             knownMessages       = 0;
 bool            bootButtonHeld      = true;             // it must be released before it is read
 
@@ -188,6 +225,8 @@ using namespace EPAPER_Data;
 namespace EPAPER_UI {
 
     void go(Screen newScreen) {
+        const bool fromDialog = screen == SCREEN_EDITOR || screen == SCREEN_CHOICE || screen == SCREEN_CONFIRM || screen == SCREEN_CONFIG_SYMBOL;
+        if (!fromDialog || newScreen == SCREEN_CHOICE) listPages[newScreen] = 0;     // after changing a value the list stays in its page
         screen      = newScreen;
         needsDraw   = true;
     }
@@ -313,9 +352,28 @@ namespace EPAPER_UI {
         drawBattery();
     }
 
+    void infoRow(int y, const String& label, const String& value) {
+        text(label, MARGIN, y, FONT_BOLD);
+        canvas.setFont(FONT_BOLD);
+        const int space = SCREEN_W - 2 * MARGIN - 8 - canvas.textWidth(label.c_str());
+        text(fitText(value, space, FONT_TEXT), SCREEN_W - MARGIN, y, FONT_TEXT, lgfx::textdatum_t::middle_right);
+    }
+
+    void pager(int* page, int pages, const char* previous = "Newer", const char* next = "Older") {
+        if (pages < 2) return;
+        if (*page > 0) button(MARGIN, 287, 76, 29, previous, [page]() { (*page)--; needsDraw = true; });
+        text(String(*page + 1) + " / " + String(pages), SCREEN_W / 2, 302, FONT_TEXT, lgfx::textdatum_t::middle_center);
+        if (*page < pages - 1) button(SCREEN_W - MARGIN - 76, 287, 76, 29, next, [page]() { (*page)++; needsDraw = true; });
+    }
+
     void list(const std::vector<Item>& items, bool numbered = false) {
+        const int total     = items.size();
+        const int perPage   = total <= ROWS_PER_PAGE ? ROWS_PER_PAGE : ROWS_PER_PAGE - 1;       // room for the page buttons
+        const int pages     = max(1, (total + perPage - 1) / perPage);
+        int& page           = listPages[screen];
+        page                = constrain(page, 0, pages - 1);
         int y = HEADER_H + 2;
-        for (size_t i = 0; i < items.size() && i < ROWS_PER_PAGE; i++) {
+        for (int i = page * perPage; i < min(total, (page + 1) * perPage); i++) {
             const Item& item    = items[i];
             const String label  = (numbered ? String(i + 1) + ". " : String("")) + item.label;
             text(label, MARGIN, y + ROW_H / 2, FONT_BOLD);
@@ -327,20 +385,7 @@ namespace EPAPER_UI {
             if (numbered) numberedItems.push_back(item.action);
             y += ROW_H;
         }
-    }
-
-    void infoRow(int y, const String& label, const String& value) {
-        text(label, MARGIN, y, FONT_BOLD);
-        canvas.setFont(FONT_BOLD);
-        const int space = SCREEN_W - 2 * MARGIN - 8 - canvas.textWidth(label.c_str());
-        text(fitText(value, space, FONT_TEXT), SCREEN_W - MARGIN, y, FONT_TEXT, lgfx::textdatum_t::middle_right);
-    }
-
-    void pager(int* page, int pages) {
-        if (pages < 2) return;
-        if (*page > 0) button(MARGIN, 287, 76, 29, "Newer", [page]() { (*page)--; needsDraw = true; });
-        text(String(*page + 1) + " / " + String(pages), SCREEN_W / 2, 302, FONT_TEXT, lgfx::textdatum_t::middle_center);
-        if (*page < pages - 1) button(SCREEN_W - MARGIN - 76, 287, 76, 29, "Older", [page]() { (*page)++; needsDraw = true; });
+        pager(&page, pages, "Back", "More");
     }
 
     void drawBitmap(const uint8_t* bitmap, int x, int y, int scale) {
@@ -410,15 +455,15 @@ namespace EPAPER_UI {
 
     void webConfigScreen(const String& network, const String& password, const String& address) {
         canvas.fillScreen(WHITE_);
-        header("Setup from your phone");
+        header("Phone setup");
         text("1. Join this WiFi:", MARGIN, 54, &fonts::FreeSansBold9pt7b);
         text(network, 28, 82, &fonts::FreeSansBold12pt7b);
         text("Password:", 28, 112, &fonts::FreeSans9pt7b);
         text(password == "1234567890" ? password : String("(your own)"), 28, 138, &fonts::FreeSansBold12pt7b);     // only the default one is shown
         text("2. Open in the browser:", MARGIN, 186, &fonts::FreeSansBold9pt7b);
         text(address, 28, 214, &fonts::FreeSansBold12pt7b);
-        text("3. Set your callsign", MARGIN, 262, &fonts::FreeSansBold9pt7b);
-        text("and save", 28, 284, &fonts::FreeSansBold9pt7b);
+        text("3. Set your callsign, save", MARGIN, 262, &fonts::FreeSansBold9pt7b);
+        centered("or press a key to do it here", 304, FONT_TEXT);
         present(true);
     }
 
@@ -430,7 +475,7 @@ namespace EPAPER_UI {
 
     bool callsignReady() {                          // warns if there is no callsign to transmit
         if (!callsignMissing()) return true;
-        toast("Set your callsign first: Board Settings > Web configuration");
+        toast("Set your callsign first: LoRa APRS > Menu > Configuration");
         return false;
     }
 
@@ -597,7 +642,7 @@ namespace EPAPER_UI {
         const String values[]   = {
             "F" + String(loraIndex + 1) + "  " + String(currentLoRaType->frequency / 1000000.0, 3),
             MSG_Utils::getLastHeardTracker(),
-            lastTxTime == 0 ? String("---") : String((millis() - lastTxTime) / 60000) + " min ago"
+            winlinkStatus != 0 ? String("paused: Winlink") : lastTxTime == 0 ? String("---") : String((millis() - lastTxTime) / 60000) + " min ago"
         };
         for (int i = 0; i < 3; i++) {
             text(names[i], MARGIN, 190 + i * 20, FONT_BOLD);
@@ -611,33 +656,443 @@ namespace EPAPER_UI {
 
     void drawAprsMenu() {
         header("APRS menu", true, SCREEN_APRS);
-        auto soon = []() { toast("Coming in the next stage"); };
         list({
             {"Messages",        String(MSG_Utils::getNumAPRSMessages()), []() { go(SCREEN_MESSAGES); }},
             {"Configuration",   "", []() { go(SCREEN_CONFIG); }},
             {"Reports",         "", []() { go(SCREEN_REPORTS); }},
             {"Heard Stations",  heardStations.empty() ? String("") : String(heardStations.size()), []() { openStations(SCREEN_APRS_MENU); }},
-            {"Winlink / Mail",  "soon", soon},
-            {"Extras",          "soon", soon}
+            {"Winlink / Mail",  winlinkStatus == 0 ? "" : winlinkStatus == 5 ? "open" : "login...", []() { go(SCREEN_WINLINK); }},
+            {"Extras",          digipeaterActive ? "digi on" : "", []() { go(SCREEN_EXTRAS); }}
         }, true);
     }
-
-    void drawConfig() {
-        header("Configuration", true, SCREEN_APRS_MENU);
-        list({
-            {"My station",      callsignMissing() ? String("NOT SET") : currentBeacon->callsign, nullptr},
-            {"LoRa",            String(currentLoRaType->frequency / 1000000.0, 3) + " MHz", nullptr},
-            {"Web configuration", "", openWebConfig}
-        });
-        wrappedText("Changing them on this screen comes in the next stages.", MARGIN, 165, SCREEN_W - 2 * MARGIN, 18, 3, FONT_TEXT);
-    }
-
-    // ------------------------------------------------------------ messages
 
     void openEditor(const Editor& newEditor) {
         editor = newEditor;
         go(SCREEN_EDITOR);
     }
+
+    // ------------------------------------------------------------ configuration
+
+    const char* onOff(bool value) {
+        return value ? "On" : "Off";
+    }
+
+    void openChoice(const String& title, const std::vector<String>& options, int current, std::function<void(int)> done) {
+        choice = {title, options, current, screen, done};
+        go(SCREEN_CHOICE);
+    }
+
+    void drawChoice() {
+        header(choice.title, true, choice.backScreen);
+        std::vector<Item> items;
+        for (int i = 0; i < (int)choice.options.size(); i++) {
+            items.push_back({choice.options[i], i == choice.current ? "<" : "", [i]() {
+                auto done = choice.done;            // it may open another screen
+                go(choice.backScreen);
+                done(i);
+            }});
+        }
+        list(items);
+    }
+
+    void saveConfig() {
+        if (!Config.writeFile()) toast("Configuration could not be saved");
+    }
+
+    // set() returns false when the value is not valid: the editor stays open
+    void configText(const String& title, const String& label, const String& current, size_t maxLength, EditorMode mode, bool allowEmpty, std::function<bool(const String&)> set) {
+        const Screen back = screen;
+        openEditor({title, label, current, maxLength, mode, "Save", back, [set, back](const String& value) {
+            if (!set(value)) {
+                toast("Value not valid");
+                return;
+            }
+            go(back);
+            saveConfig();
+        }, allowEmpty});
+    }
+
+    void configNumber(const String& title, const String& unit, int* target, int minimum, int maximum) {
+        const String label = unit + " (" + String(minimum) + " - " + String(maximum) + ")";
+        configText(title, label, String(*target), 4, EDITOR_NUMBER, false, [target, minimum, maximum](const String& value) {
+            const int number = value.toInt();
+            if (number < minimum || number > maximum) return false;
+            *target = number;
+            return true;
+        });
+    }
+
+    void toggle(bool* target) {
+        *target     = !*target;
+        needsDraw   = true;
+        saveConfig();
+    }
+
+    void beaconChanged() {          // same steps as when changing callsign in the other boards
+        statusUpdate        = true;     // new status packet and Mic-E check
+        statusTime          = millis();
+        sendStartTelemetry  = true;
+    }
+
+    String profileName(int index) {
+        const Beacon& beacon = Config.beacons[index];
+        String name = String(index + 1) + ". " + beacon.callsign;
+        if (beacon.profileLabel != "") name += "  " + beacon.profileLabel;
+        return name;
+    }
+
+    String frequencyLabel() {
+        return "F" + String(loraIndex + 1) + "  " + String(currentLoRaType->frequency / 1000000.0, 3);
+    }
+
+    void drawConfig() {
+        header("Configuration", true, SCREEN_APRS_MENU);
+        list({
+            {"My station",      callsignMissing() ? String("NOT SET") : currentBeacon->callsign, []() { go(SCREEN_CONFIG_STATION); }},
+            {"Beacon",          currentBeacon->smartBeaconActive ? "Smart" : "Fixed", []() { go(SCREEN_CONFIG_BEACON); }},
+            {"LoRa",            frequencyLabel(), []() { go(SCREEN_CONFIG_LORA); }},
+            {"Battery, telemetry", "", []() { go(SCREEN_CONFIG_BATTERY); }},
+            {"Bluetooth",       onOff(bluetoothActive), []() { go(SCREEN_CONFIG_BLUETOOTH); }},
+            {"Mail",            "", []() { go(SCREEN_CONFIG_MAIL); }},
+            {"Web configuration", "", openWebConfig}
+        });
+    }
+
+    void setMicE(const String& value) {
+        currentBeacon->micE = value;
+        saveConfig();
+        beaconChanged();
+    }
+
+    void editMicE() {
+        static const char* codes[]  = {"", "111", "110", "101", "100", "011", "010", "001", "000"};
+        int current = 0;
+        for (int i = 1; i < 9; i++) if (currentBeacon->micE == codes[i]) current = i;
+        openChoice("Mic-E", {"Off", "Off duty", "En route", "In service", "Returning", "Committed", "Special", "Priority", "EMERGENCY"}, current, [](int index) {
+            if (index == 8) {
+                askConfirm("Mic-E", "All your beacons will be sent as EMERGENCY. Are you sure?", []() {
+                    setMicE("000");
+                    go(SCREEN_CONFIG_STATION);
+                });
+                return;
+            }
+            setMicE(codes[index]);
+        });
+    }
+
+    void chooseProfile() {
+        std::vector<String> names;
+        for (int i = 0; i < myBeaconsSize; i++) names.push_back(fitText(profileName(i), SCREEN_W - 2 * MARGIN - 24, FONT_BOLD));
+        openChoice("Profile", names, myBeaconsIndex, [](int index) {
+            myBeaconsIndex  = index;
+            currentBeacon   = &Config.beacons[myBeaconsIndex];
+            STATION_Utils::saveIndex(0, myBeaconsIndex);
+            beaconChanged();
+        });
+    }
+
+    void drawConfigStation() {
+        static const char* ambiguity[] = {"None", "110 m", "1.1 km", "11 km"};
+        header("My station", true, SCREEN_CONFIG);
+        list({
+            {"Profile",         profileName(myBeaconsIndex), chooseProfile},
+            {"Callsign",        callsignMissing() ? String("NOT SET") : currentBeacon->callsign, []() {
+                configText("Callsign", "Like CE2RXU-7", callsignMissing() ? String("") : currentBeacon->callsign, 9, EDITOR_CALLSIGN, false, [](const String& value) {
+                    if (value.length() < 3 || APRSPacketLib::checkNocall(value)) return false;
+                    currentBeacon->callsign = value;
+                    beaconChanged();
+                    return true;
+                });
+            }},
+            {"Profile name",    currentBeacon->profileLabel, []() {
+                configText("Profile name", "It is not sent", currentBeacon->profileLabel, 14, EDITOR_TEXT, true, [](const String& value) {
+                    currentBeacon->profileLabel = value;
+                    return true;
+                });
+            }},
+            {"Symbol",          currentBeacon->symbol, []() { go(SCREEN_CONFIG_SYMBOL); }},
+            {"Overlay",         currentBeacon->overlay, []() {
+                openChoice("Overlay", {"/  primary table", "\\  alternate table", "Letter or number..."}, currentBeacon->overlay == "/" ? 0 : currentBeacon->overlay == "\\" ? 1 : 2, [](int index) {     // this keyboard has no "\"
+                    if (index < 2) {
+                        currentBeacon->overlay = index == 0 ? "/" : "\\";
+                        saveConfig();
+                        return;
+                    }
+                    configText("Overlay", "Letter or number", "", 1, EDITOR_CALLSIGN, false, [](const String& value) {
+                        if (value == "-") return false;
+                        currentBeacon->overlay = value;
+                        return true;
+                    });
+                });
+            }},
+            {"Comment",         currentBeacon->comment, []() {
+                configText("Comment", "In some beacons", currentBeacon->comment, 43, EDITOR_TEXT, true, [](const String& value) {
+                    currentBeacon->comment = value;
+                    return true;
+                });
+            }},
+            {"Status",          currentBeacon->status, []() {
+                configText("Status", "Sent once", currentBeacon->status, 62, EDITOR_TEXT, true, [](const String& value) {
+                    currentBeacon->status = value;
+                    beaconChanged();
+                    return true;
+                });
+            }},
+            {"Mic-E",           APRSPacketLib::validateMicE(currentBeacon->micE) ? String(miceName(currentBeacon->micE)) : String("Off"), editMicE},
+            {"Ambiguity",       ambiguity[constrain(currentBeacon->ambiguityLevel, 0, 3)], []() {
+                openChoice("Position ambiguity", {"None", "~110 m", "~1.1 km", "~11 km"}, currentBeacon->ambiguityLevel, [](int index) {
+                    currentBeacon->ambiguityLevel = index;
+                    saveConfig();
+                });
+            }}
+        });
+    }
+
+    void drawConfigSymbol() {
+        header("Symbol", true, SCREEN_CONFIG_STATION);
+        const int size = 48;
+        for (int i = 0; i < symbolArraySize && i < 25; i++) {
+            const int x = (i % 5) * size;
+            const int y = HEADER_H + 4 + (i / 5) * size;
+            const bool selected = currentBeacon->overlay == "/" && currentBeacon->symbol == symbolArray[i];
+            for (int border = 0; border < (selected ? 4 : 1); border++) canvas.drawRect(x + 2 + border, y + 2 + border, size - 4 - 2 * border, size - 4 - 2 * border, BLACK_);
+            drawBitmap(symbolsAPRS[i], x + 8, y + 10, 2);
+            buttons.push_back({(int16_t)x, (int16_t)y, (int16_t)size, (int16_t)size, [i]() {
+                currentBeacon->symbol   = symbolArray[i];
+                currentBeacon->overlay  = "/";          // these drawings belong to the primary table
+                go(SCREEN_CONFIG_STATION);
+                saveConfig();
+            }});
+        }
+        button(MARGIN, 280, SCREEN_W - 2 * MARGIN, 35, "Other symbol", []() {
+            go(SCREEN_CONFIG_STATION);
+            configText("Symbol", "Symbol character", currentBeacon->symbol, 1, EDITOR_TEXT, false, [](const String& value) {
+                currentBeacon->symbol = value;
+                return true;
+            });
+        });
+    }
+
+    void editPath() {
+        static const char* paths[] = {"", "WIDE1-1", "WIDE1-1,WIDE2-1", "WIDE2-1"};
+        int current = 4;
+        for (int i = 0; i < 4; i++) if (Config.path == paths[i]) current = i;
+        openChoice("Path", {"Direct (no path)", "WIDE1-1", "WIDE1-1,WIDE2-1", "WIDE2-1", "Other..."}, current, [](int index) {
+            if (index < 4) {
+                Config.path = paths[index];
+                saveConfig();
+                return;
+            }
+            configText("Path", "Between commas", Config.path, 30, EDITOR_TEXT, true, [](const String& value) {
+                Config.path = value;
+                Config.path.toUpperCase();
+                return true;
+            });
+        });
+    }
+
+    void drawConfigBeacon() {
+        static const char* speeds[] = {"Runner", "Bike", "Car", "Sailboat", "Motorboat"};
+        header("Beacon", true, SCREEN_CONFIG);
+        list({
+            {"Smart Beacon",    onOff(currentBeacon->smartBeaconActive), []() { toggle(&currentBeacon->smartBeaconActive); }},
+            {"Type",            speeds[currentBeacon->smartBeaconSetting < 5 ? currentBeacon->smartBeaconSetting : 0], []() {
+                openChoice("Smart Beacon type", {"Runner", "Bike", "Car / motorcycle", "Sailboat", "Motorboat"}, currentBeacon->smartBeaconSetting, [](int index) {
+                    currentBeacon->smartBeaconSetting = index;
+                    saveConfig();
+                });
+            }},
+            {"Fixed, every",    String(Config.nonSmartBeaconRate) + " min", []() { configNumber("Fixed beacon", "Minutes", &Config.nonSmartBeaconRate, 5, 999); }},
+            {"If not moving",   String(Config.standingUpdateTime) + " min", []() { configNumber("If not moving", "Minutes", &Config.standingUpdateTime, 15, 999); }},
+            {"Comment every",   String(Config.sendCommentAfterXBeacons), []() { configNumber("Comment every", "Beacons", &Config.sendCommentAfterXBeacons, 1, 99); }},
+            {"Send",            Config.sendAltitude ? "Altitude" : "Speed, course", []() { toggle(&Config.sendAltitude); }},
+            {"Path",            Config.path == "" ? String("Direct") : Config.path, editPath},
+            {"Keep stations",   String(Config.rememberStationTime) + " min", []() { configNumber("Keep stations", "Minutes", &Config.rememberStationTime, 15, 999); }}
+        });
+    }
+
+    String bandwidthLabel(long bandwidth) {                 // 125000 -> "125 kHz", 62500 -> "62.5 kHz"
+        return String(bandwidth / 1000.0, bandwidth % 1000 == 0 ? 0 : 1) + " kHz";
+    }
+
+    void loraChanged() {
+        saveConfig();
+        LoRa_Utils::applyLoRaType();
+    }
+
+    void drawConfigLoRa() {
+        header("LoRa Frequency", true, SCREEN_CONFIG);
+        list({
+            {"In use",          frequencyLabel() + " MHz", []() { go(SCREEN_FREQUENCY); }},
+            {"Edit F" + String(loraIndex + 1), String(currentLoRaType->frequency / 1000000.0, 4) + " MHz", []() {
+                const String label = "MHz (" + String(RADIO_MIN_FREQ / 1000000) + " - " + String(RADIO_MAX_FREQ / 1000000) + ")";
+                configText("Frequency F" + String(loraIndex + 1), label, String(currentLoRaType->frequency / 1000000.0, 4), 8, EDITOR_NUMBER, false, [](const String& value) {
+                    const long frequency = lround(value.toDouble() * 1000000.0);
+                    if (frequency < RADIO_MIN_FREQ || frequency > RADIO_MAX_FREQ) return false;
+                    currentLoRaType->frequency = frequency;
+                    LoRa_Utils::applyLoRaType();
+                    return true;
+                });
+            }},
+            {"Spreading factor", "SF" + String(currentLoRaType->spreadingFactor), []() {
+                openChoice("Spreading factor", {"SF7", "SF8", "SF9", "SF10", "SF11", "SF12"}, currentLoRaType->spreadingFactor - 7, [](int index) {
+                    currentLoRaType->spreadingFactor = index + 7;
+                    loraChanged();
+                });
+            }},
+            {"Bandwidth",       bandwidthLabel(currentLoRaType->signalBandwidth), []() {
+                static const long bandwidths[] = {62500, 125000, 250000, 500000};
+                int current = -1;
+                for (int i = 0; i < 4; i++) if (currentLoRaType->signalBandwidth == bandwidths[i]) current = i;
+                openChoice("Bandwidth", {"62.5 kHz", "125 kHz", "250 kHz", "500 kHz"}, current, [](int index) {
+                    currentLoRaType->signalBandwidth = bandwidths[index];
+                    loraChanged();
+                });
+            }},
+            {"Coding rate",     "4:" + String(currentLoRaType->codingRate4), []() {
+                openChoice("Coding rate", {"4:5", "4:6", "4:7", "4:8"}, currentLoRaType->codingRate4 - 5, [](int index) {
+                    currentLoRaType->codingRate4 = index + 5;
+                    loraChanged();
+                });
+            }},
+            {"Power",           String(currentLoRaType->power) + " dBm", []() {
+                static const int powers[] = {2, 5, 10, 14, 17, 20, 22};
+                int current = -1;
+                for (int i = 0; i < 7; i++) if (currentLoRaType->power == powers[i]) current = i;
+                openChoice("Power", {"2 dBm", "5 dBm", "10 dBm", "14 dBm", "17 dBm", "20 dBm", "22 dBm"}, current, [](int index) {
+                    currentLoRaType->power = LoRa_Utils::validPower(powers[index]);
+                    loraChanged();
+                });
+            }},
+            {"Wait free channel", onOff(Config.cadActive), []() { toggle(&Config.cadActive); }}
+        });
+    }
+
+    void drawFrequency() {
+        header("Choose frequency", true, SCREEN_CONFIG_LORA);
+        const int count = Config.loraTypes.size();
+        const int rowH  = min(64, (SCREEN_H - HEADER_H - 8) / max(1, count));
+        for (int i = 0; i < count; i++) {
+            const LoraType& type    = Config.loraTypes[i];
+            const int y             = HEADER_H + 6 + i * rowH;
+            const bool inUse        = i == loraIndex;
+            const uint32_t color    = inUse ? WHITE_ : BLACK_;
+            const bool blocked      = type.frequency < RADIO_MIN_FREQ || type.frequency > RADIO_MAX_FREQ;
+            if (inUse) {
+                canvas.fillRoundRect(MARGIN, y, SCREEN_W - 2 * MARGIN, rowH - 6, 6, BLACK_);
+            } else {
+                canvas.drawRoundRect(MARGIN, y, SCREEN_W - 2 * MARGIN, rowH - 6, 6, BLACK_);
+            }
+            text("F" + String(i + 1) + "  " + String(type.frequency / 1000000.0, 3) + " MHz", MARGIN + 10, y + rowH / 2 - 14, FONT_BIG, lgfx::textdatum_t::middle_left, color);
+            text("SF" + String(type.spreadingFactor) + "  4:" + String(type.codingRate4) + "  " + bandwidthLabel(type.signalBandwidth) + (blocked ? "  no Tx" : ""), MARGIN + 10, y + rowH / 2 + 10, FONT_TEXT, lgfx::textdatum_t::middle_left, color);
+            addButton(0, y, SCREEN_W, rowH, [i]() {
+                loraIndex       = i;
+                currentLoRaType = &Config.loraTypes[loraIndex];
+                STATION_Utils::saveIndex(1, loraIndex);
+                LoRa_Utils::applyLoRaType();
+                go(SCREEN_CONFIG_LORA);
+            });
+        }
+    }
+
+    void drawConfigBattery() {
+        header("Battery, telemetry", true, SCREEN_CONFIG);
+        const int mode = !Config.battery.sendVoltage ? 0 : (Config.battery.voltageAsTelemetry ? 2 : 1);
+        static const char* modes[] = {"No", "In comment", "Telemetry"};
+        list({
+            {"Send voltage",    modes[mode], [mode]() {
+                openChoice("Send voltage", {"No", "In the comment", "As telemetry"}, mode, [](int index) {
+                    Config.battery.sendVoltage          = index != 0;
+                    Config.battery.voltageAsTelemetry   = index == 2;
+                    saveConfig();
+                    sendStartTelemetry = true;
+                });
+            }},
+            {"In every beacon", onOff(Config.battery.sendVoltageAlways), []() { toggle(&Config.battery.sendVoltageAlways); }},
+            {"Power off if low", onOff(Config.battery.monitorVoltage), []() {
+                if (!Config.battery.monitorVoltage && BQ_Power::batteryVoltage() < 1.5) {
+                    toast("No battery reading: not enabled");       // it would power off at once
+                    return;
+                }
+                toggle(&Config.battery.monitorVoltage);
+            }},
+            {"Low voltage",     String(Config.battery.sleepVoltage, 2) + " V", []() {
+                configText("Low voltage", "Volts (2.5 - 3.7)", String(Config.battery.sleepVoltage, 2), 4, EDITOR_NUMBER, false, [](const String& value) {
+                    const float voltage = value.toFloat();
+                    if (voltage < 2.5 || voltage > 3.7) return false;
+                    Config.battery.sleepVoltage = voltage;
+                    return true;
+                });
+            }},
+            {"Weather sensor",  onOff(Config.telemetry.active), []() {
+                toggle(&Config.telemetry.active);
+                toast("Restart the board to apply it");
+            }},
+            {"Send sensor data", onOff(Config.telemetry.sendTelemetry), []() {
+                sendStartTelemetry = true;
+                toggle(&Config.telemetry.sendTelemetry);
+            }},
+            {"Temp. correction", String(Config.telemetry.temperatureCorrection, 1) + " C", []() {
+                configText("Temperature", "C (-5 to 5)", String(Config.telemetry.temperatureCorrection, 1), 4, EDITOR_NUMBER, false, [](const String& value) {
+                    const float correction = value.toFloat();
+                    if (correction < -5 || correction > 5) return false;
+                    Config.telemetry.temperatureCorrection = correction;
+                    return true;
+                });
+            }}
+        });
+    }
+
+    void drawConfigBluetooth() {
+        header("Bluetooth", true, SCREEN_CONFIG);
+        list({
+            {"Bluetooth (BLE)", onOff(bluetoothActive), []() {
+                askConfirm("Bluetooth", bluetoothActive ? "Turn Bluetooth off and restart?" : "Turn Bluetooth on and restart? The board does not sleep while it is on.", []() {
+                    Config.bluetooth.active = !bluetoothActive;
+                    saveConfig();
+                    restart("Bluetooth changed");
+                });
+            }},
+            {"Name",            Config.bluetooth.deviceName, []() {
+                configText("Bluetooth name", "After a restart", Config.bluetooth.deviceName, 20, EDITOR_TEXT, false, [](const String& value) {
+                    Config.bluetooth.deviceName = value;
+                    return true;
+                });
+            }},
+            {"Protocol",        Config.bluetooth.useKISS ? "KISS" : "TNC2", []() {
+                if (!bluetoothActive) {
+                    toggle(&Config.bluetooth.useKISS);
+                    return;
+                }
+                askConfirm("Protocol", "Change the protocol and restart?", []() {       // the BLE service depends on it
+                    Config.bluetooth.useKISS = !Config.bluetooth.useKISS;
+                    saveConfig();
+                    restart("Bluetooth changed");
+                });
+            }},
+            {"Send GPS (NMEA)", onOff(Config.bluetooth.sendNMEA), []() { toggle(&Config.bluetooth.sendNMEA); }}
+        });
+    }
+
+    void drawConfigMail() {
+        header("Mail", true, SCREEN_CONFIG);
+        list({
+            {"Email",           Config.email, []() {
+                configText("Email", "For Send email (GPS)", Config.email, 45, EDITOR_TEXT, true, [](const String& value) {
+                    Config.email = value;
+                    return true;
+                });
+            }},
+            {"Winlink password", Config.winlink.password == "" ? "Not set" : "******", []() {
+                configText("Winlink", "Password", "", 20, EDITOR_TEXT, false, [](const String& value) {
+                    Config.winlink.password = value;
+                    return true;
+                });
+            }}
+        });
+    }
+
+    // ------------------------------------------------------------ messages
 
     void openMessages() {
         if (MSG_Utils::getNumAPRSMessages() == 0) {
@@ -650,7 +1105,7 @@ namespace EPAPER_UI {
     }
 
     void sendMessageTo(const String& station, Screen back) {
-        openEditor({"To " + station, "Message", "", APRS_MSG_MAX, false, "Send", back, [station](const String& value) {
+        openEditor({"To " + station, "Message", "", APRS_MSG_MAX, EDITOR_TEXT, "Send", back, [station](const String& value) {
             MSG_Utils::addToOutputBuffer(0, station, value);
             go(SCREEN_MESSAGES);
             toast("Sending to " + station);
@@ -659,7 +1114,7 @@ namespace EPAPER_UI {
 
     void writeMessage() {
         if (!callsignReady()) return;
-        openEditor({"Write message", "To (callsign)", "", 9, true, "Next", SCREEN_MESSAGES, [](const String& value) {
+        openEditor({"Write message", "To (callsign)", "", 9, EDITOR_CALLSIGN, "Next", SCREEN_MESSAGES, [](const String& value) {
             sendMessageTo(value, SCREEN_MESSAGES);
         }});
     }
@@ -731,7 +1186,7 @@ namespace EPAPER_UI {
 
     void thursdayMessage(const String& title, const String& station, const String& prefix) {
         if (!callsignReady()) return;
-        openEditor({title, "Message", "Happy #APRSThursday from LoRa Tracker 73!", APRS_MSG_MAX - prefix.length(), false, "Send", SCREEN_THURSDAY, [station, prefix](const String& value) {
+        openEditor({title, "Message", "Happy #APRSThursday from LoRa Tracker 73!", APRS_MSG_MAX - prefix.length(), EDITOR_TEXT, "Send", SCREEN_THURSDAY, [station, prefix](const String& value) {
             MSG_Utils::addToOutputBuffer(0, station, prefix + value);
             go(SCREEN_THURSDAY);
             toast("Sending to " + station);
@@ -874,14 +1329,356 @@ namespace EPAPER_UI {
         button(MARGIN, 281, SCREEN_W - 2 * MARGIN, 35, "Request", enterAction, true);
     }
 
+    // ------------------------------------------------------------ extras
+
+    void sendEmailWithGPS() {
+        if (!callsignReady()) return;
+        if (Config.email == "") {
+            toast("Set your email first: Configuration > Mail");
+        } else if (botBusy()) {
+            toast("Wait for the previous answer from 9M2PJU-4");
+        } else {
+            botRequested(REPORT_EMAIL);
+            MSG_Utils::addToOutputBuffer(0, "9M2PJU-4", "posmsg " + Config.email);
+            toast("Requesting email to " + Config.email);
+        }
+    }
+
+    bool positionReady() {
+        if (!callsignReady()) return false;
+        if (!disableGPS && gps.location.isValid()) return true;
+        toast(disableGPS ? "GPS is off: no position to send" : "No GPS position yet");
+        return false;
+    }
+
+    void beaconWithComment() {
+        if (!positionReady()) return;
+        openEditor({"Beacon + comment", "Only for this one", "", APRS_MSG_MAX, EDITOR_TEXT, "Send", SCREEN_EXTRAS, [](const String& value) {
+            if (!positionReady()) return;
+            const String packet = commentBeaconPacket(value);
+            go(SCREEN_EXTRAS);
+            toast("Beacon sent: " + value);
+            LoRa_Utils::sendNewPacket(packet);
+        }});
+    }
+
+    void drawExtras() {
+        header("Extras", true, SCREEN_APRS_MENU);
+        list({
+            {"Send email (GPS)", "", sendEmailWithGPS},
+            {"Digipeater",      onOff(digipeaterActive), []() {
+                digipeaterActive = !digipeaterActive;
+                logger.log(logging::LoggerLevel::LOGGER_LEVEL_WARN, "Main", "%s", digipeaterActive ? "Digipeater ON" : "Digipeater OFF");
+                needsDraw = true;
+            }},
+            {"S.O.S.",          onOff(sosActive), []() {
+                sosActive = !sosActive;             // same as the other boards: only the state changes
+                logger.log(logging::LoggerLevel::LOGGER_LEVEL_WARN, "Main", "S.O.S Mode %s", sosActive ? "ON" : "OFF");
+                needsDraw = true;
+                if (sosActive) toast("S.O.S. does not transmit anything yet");
+            }},
+            {"Beacon + comment", "", beaconWithComment}
+        });
+    }
+
+    // ------------------------------------------------------------ winlink
+
+    bool winlinkScreen() {
+        return screen >= SCREEN_WINLINK && screen <= SCREEN_WL_ALIAS;
+    }
+
+    void startWinlinkLogin() {
+        if (!callsignReady()) return;
+        if (!winlinkPasswordSet()) {
+            toast("Set your Winlink password first: Configuration > Mail");
+            return;
+        }
+        closeWinlinkSession();
+        WINLINK_Utils::login();
+        go(SCREEN_WL_LOGIN);
+    }
+
+    void openSavedMails() {
+        if (MSG_Utils::getNumWLNKMails() == 0) {
+            toast("No mails saved");
+            return;
+        }
+        savedMailPage = 0;
+        go(SCREEN_WL_SAVED);
+    }
+
+    void deleteSavedMails() {
+        if (MSG_Utils::getNumWLNKMails() == 0) {
+            toast("No mails saved");
+            return;
+        }
+        askConfirm("Delete", "Delete all the mails saved in this board?", []() {
+            MSG_Utils::deleteFile(1);
+            MSG_Utils::clearWLNKMails();
+            knownMails          = 0;
+            lastArrivalIsMail   = false;
+            go(SCREEN_WINLINK);
+        });
+    }
+
+    void drawPending(int y) {
+        const int pending = MSG_Utils::getPendingMessagesTo("WLNK-1");
+        if (pending > 0) centered("Waiting for WLNK-1: " + String(pending), y, FONT_BOLD);
+    }
+
+    void drawWinlink() {
+        header("Winlink", true, SCREEN_APRS_MENU);
+        std::vector<Item> items;
+        if (winlinkStatus == 5) {
+            items.push_back({"Mailbox", "Session open", []() { go(SCREEN_WL_MAILBOX); }});
+        } else if (winlinkStatus != 0) {
+            items.push_back({"Login", "In progress", []() { go(SCREEN_WL_LOGIN); }});
+        } else {
+            items.push_back({"Login", "", startWinlinkLogin});
+        }
+        items.push_back({"Saved mails", String(MSG_Utils::getNumWLNKMails()), openSavedMails});
+        items.push_back({"Delete saved mails", "", deleteSavedMails});
+        items.push_back({"Comment \"winlink\"", onOff(winlinkCommentState), []() {
+            winlinkCommentState = !winlinkCommentState;
+            needsDraw = true;
+        }});
+        if (winlinkStatus == 5) {
+            items.push_back({"Forget session", "no log out", []() {
+                askConfirm("Winlink", "Close the session only in this board? Use it if WLNK-1 does not answer.", []() {
+                    closeWinlinkSession();
+                    go(SCREEN_WINLINK);
+                });
+            }});
+        }
+        list(items);
+        if (winlinkStatus != 0) wrappedText("Smart Beacon is paused while the session is open.", MARGIN, 235, SCREEN_W - 2 * MARGIN, 20, 3, FONT_TEXT);
+    }
+
+    void drawWinlinkLogin() {
+        const char* const steps[] = {"Contacting WLNK-1", "Waiting for the challenge", "Challenge answered", "Checking the answer"};
+        header("Winlink login", true, SCREEN_WINLINK);
+        if (winlinkStatus == 0) {
+            centered("No answer", 80, FONT_BIG);
+            wrappedText("An iGate near you has to hear you and also transmit the answers to LoRa.", MARGIN, 120, SCREEN_W - 2 * MARGIN, 22, 5, FONT_TEXT);
+            enterAction = startWinlinkLogin;
+            button(MARGIN, 276, SCREEN_W - 2 * MARGIN, 38, "Try again", enterAction, true);
+            return;
+        }
+        for (int i = 0; i < 4; i++) {
+            const int y = 62 + i * 36;
+            if (winlinkStatus > i + 1) {
+                canvas.fillCircle(18, y, 7, BLACK_);
+            } else {
+                canvas.drawCircle(18, y, 7, BLACK_);
+                if (winlinkStatus == i + 1) canvas.fillCircle(18, y, 3, BLACK_);
+            }
+            text(steps[i], 32, y, winlinkStatus == i + 1 && i != 1 ? FONT_BOLD : FONT_TEXT);        // the longest one does not fit in bold
+        }
+        centered("It can take some minutes", 225, FONT_TEXT);
+        button(MARGIN, 276, SCREEN_W - 2 * MARGIN, 38, "Cancel", []() {
+            closeWinlinkSession();
+            go(SCREEN_WINLINK);
+        });
+    }
+
+    void writeMailLine() {
+        const String title = mail.replyTo > 0 ? "Reply to mail " + String(mail.replyTo) : String("Write mail");
+        openEditor({title, "Line " + String(mail.lines.size() + 1), "", APRS_MSG_MAX, EDITOR_TEXT, "Add", mail.lines.empty() ? SCREEN_WL_MAILBOX : SCREEN_WL_COMPOSE, [](const String& value) {
+            if (!addMailLine(value)) {
+                toast("That line is already in the mail");
+                return;
+            }
+            go(SCREEN_WL_COMPOSE);
+        }});
+    }
+
+    void writeMail() {
+        mail = {0, "", "", {}};
+        openEditor({"Write mail", "To", "", 40, EDITOR_TEXT, "Next", SCREEN_WL_MAILBOX, [](const String& addressee) {
+            if (!validAddress(addressee)) {
+                toast("Address not valid");
+                return;
+            }
+            mail.addressee = addressee;
+            const size_t maxSubject = APRS_MSG_MAX - 4 - addressee.length();        // "SP addressee subject" goes in one message
+            openEditor({"Write mail", "Subject", "", maxSubject, EDITOR_TEXT, "Next", SCREEN_WL_MAILBOX, [](const String& subject) {
+                mail.subject = subject;
+                writeMailLine();
+            }});
+        }});
+    }
+
+    void sendMail() {
+        if (winlinkStatus != 5) {
+            toast("The session is not open");
+            return;
+        }
+        sendWrittenMail();
+        go(SCREEN_WL_MAILBOX);
+    }
+
+    void drawCompose() {
+        header(mail.replyTo > 0 ? "Reply to mail " + String(mail.replyTo) : String("Write mail"), true, SCREEN_WL_MAILBOX);
+        int y = HEADER_H + 14;
+        if (mail.replyTo == 0) {
+            infoRow(y, "To", mail.addressee);
+            infoRow(y += INFO_ROW_H, "Subject", mail.subject);
+            y += INFO_ROW_H;
+        }
+        canvas.drawFastHLine(MARGIN, y - 9, SCREEN_W - 2 * MARGIN, BLACK_);
+        y += 4;
+        const int lineH = 18;
+        for (size_t i = 0; i < mail.lines.size(); i++) {        // the last ones if they do not fit
+            int freeLines = (240 - y) / lineH;
+            if (mail.lines.size() - i > 2 && mail.lines.size() > 3) freeLines = min(freeLines, 1);
+            if (freeLines < 1) break;
+            y = wrappedText(mail.lines[i], MARGIN, y, SCREEN_W - 2 * MARGIN, lineH, freeLines, FONT_TEXT) + 2;
+        }
+        if (mail.lines.size() < 5) button(MARGIN, 243, 108, 32, "Add line", writeMailLine);
+        button(SCREEN_W - MARGIN - 108, 243, 108, 32, "Discard", []() {
+            mail = {0, "", "", {}};
+            go(SCREEN_WL_MAILBOX);
+        });
+        enterAction = sendMail;
+        button(MARGIN, 281, SCREEN_W - 2 * MARGIN, 35, "Send mail", enterAction, true);
+    }
+
+    void openMailNumber() {
+        openEditor({"Mail by number", "Number in the list", "", 3, EDITOR_NUMBER, "Open", SCREEN_WL_MAILBOX, [](const String& value) {
+            if (value.toInt() < 1) {
+                toast("Number not valid");
+                return;
+            }
+            mailNumber = value.toInt();
+            go(SCREEN_WL_MAIL);
+        }});
+    }
+
+    void drawMailbox() {
+        header("Winlink mailbox", true, SCREEN_WINLINK);
+        list({
+            {"List pending mails", "", []() { winlinkCommand("L"); needsDraw = true; }},
+            {"Mail by number",  "read...", openMailNumber},
+            {"Write mail",      "", writeMail},
+            {"Received",        String(MSG_Utils::getNumWLNKMails()), openSavedMails},
+            {"Alias",           "", []() { go(SCREEN_WL_ALIAS); }},
+            {"Log out",         "", []() { winlinkCommand("B"); go(SCREEN_WINLINK); }}
+        });
+        drawPending(262);
+        centered("Answers go to Received", 298, FONT_TEXT);
+    }
+
+    void forwardMail() {
+        openEditor({"Forward mail " + String(mailNumber), "To", "", 40, EDITOR_TEXT, "Send", SCREEN_WL_MAIL, [](const String& addressee) {
+            if (!validAddress(addressee)) {
+                toast("Address not valid");
+                return;
+            }
+            winlinkCommand("F" + String(mailNumber) + " " + addressee);
+            go(SCREEN_WL_MAILBOX);
+        }});
+    }
+
+    void drawServerMail() {
+        header("Mail " + String(mailNumber), true, SCREEN_WL_MAILBOX);
+        list({
+            {"Read",    "", []() { winlinkCommand("R" + String(mailNumber)); go(SCREEN_WL_MAILBOX); }},
+            {"Reply",   "", []() { mail = {mailNumber, "", "", {}}; writeMailLine(); }},
+            {"Forward", "", forwardMail},
+            {"Delete",  "", []() {
+                askConfirm("Delete", "Delete mail " + String(mailNumber) + " from the Winlink server?", []() {
+                    winlinkCommand("K" + String(mailNumber));
+                    go(SCREEN_WL_MAILBOX);
+                });
+            }}
+        });
+    }
+
+    void drawSavedMails() {
+        header("Saved mails", true, winlinkStatus == 5 ? SCREEN_WL_MAILBOX : SCREEN_WINLINK);
+        loadSavedMails();
+        const int total = loadedWLNKMails.size();
+        const int pages = max(1, (total + MESSAGES_PER_PAGE - 1) / MESSAGES_PER_PAGE);
+        savedMailPage   = constrain(savedMailPage, 0, pages - 1);
+        for (int i = 0; i < MESSAGES_PER_PAGE; i++) {
+            const int index = total - 1 - (savedMailPage * MESSAGES_PER_PAGE + i);      // newest first
+            if (index < 0) break;
+            const int y = HEADER_H + 2 + i * MESSAGE_ROW_H;
+            wrappedText(loadedWLNKMails[index], MARGIN, y + 11, SCREEN_W - 2 * MARGIN, 19, 2, FONT_TEXT);
+            canvas.drawFastHLine(MARGIN, y + MESSAGE_ROW_H - 1, SCREEN_W - 2 * MARGIN, BLACK_);
+            addButton(0, y, SCREEN_W, MESSAGE_ROW_H, [index]() {
+                savedMailIndex = index;
+                go(SCREEN_WL_SAVED_MAIL);
+            });
+        }
+        pager(&savedMailPage, pages);
+    }
+
+    void drawSavedMail() {
+        header("Saved mail", true, SCREEN_WL_SAVED);
+        if (savedMailIndex < 0 || savedMailIndex >= (int)loadedWLNKMails.size()) return;
+        String body = loadedWLNKMails[savedMailIndex];
+        body.trim();
+        wrappedText(body, MARGIN, 48, SCREEN_W - 2 * MARGIN, 22, 10, FONT_TEXT);
+        // one mail can come in several messages: previous / next in the order they arrived
+        if (savedMailIndex > 0) button(MARGIN, 281, 108, 35, "Previous", []() { savedMailIndex--; needsDraw = true; });
+        if (savedMailIndex < (int)loadedWLNKMails.size() - 1) button(SCREEN_W - MARGIN - 108, 281, 108, 35, "Next", []() { savedMailIndex++; needsDraw = true; });
+    }
+
+    void createAlias() {
+        openEditor({"Create alias", "Alias (short name)", "", 12, EDITOR_TEXT, "Next", SCREEN_WL_ALIAS, [](const String& alias) {
+            if (!validAddress(alias)) {
+                toast("Alias not valid");
+                return;
+            }
+            openEditor({"Alias " + alias, "Complete address", "", 45, EDITOR_TEXT, "Create", SCREEN_WL_ALIAS, [alias](const String& address) {
+                if (!validAddress(address)) {
+                    toast("Address not valid");
+                    return;
+                }
+                winlinkCommand("A " + alias + "=" + address);
+                go(SCREEN_WL_ALIAS);
+            }});
+        }});
+    }
+
+    void deleteAlias() {
+        openEditor({"Delete alias", "Alias to delete", "", 12, EDITOR_TEXT, "Delete", SCREEN_WL_ALIAS, [](const String& alias) {
+            if (!validAddress(alias)) {
+                toast("Alias not valid");
+                return;
+            }
+            winlinkCommand("A " + alias + "=");
+            go(SCREEN_WL_ALIAS);
+        }});
+    }
+
+    void drawAlias() {
+        header("Winlink alias", true, SCREEN_WL_MAILBOX);
+        list({
+            {"Create alias",    "", createAlias},
+            {"Delete alias",    "", deleteAlias},
+            {"List all alias",  "", []() { winlinkCommand("AL"); needsDraw = true; }}
+        });
+        drawPending(170);
+        centered("Answers go to Received", 200, FONT_TEXT);
+    }
+
     // ------------------------------------------------------------ editor
 
     void editorDone() {
         String value = editor.text;
         value.trim();
-        if (value.length() == 0) return;
+        if (value.length() == 0 && !editor.allowEmpty) return;
         auto done = editor.done;                    // it may open another editor
         done(value);
+    }
+
+    int printedNumber(char key) {                   // 1-9 are printed on some letters. -1 = not a number
+        if (isdigit(key)) return key - '0';
+        const char* const letters   = "wersdfzxc";
+        const char* found           = key == 0 ? nullptr : strchr(letters, tolower(key));
+        return found == nullptr ? -1 : found - letters + 1;
     }
 
     void editorKey(char key) {
@@ -892,9 +1689,14 @@ namespace EPAPER_UI {
         if (key == KEY_BACKSPACE) {
             if (editor.text.length() > 0) editor.text.remove(editor.text.length() - 1);
         } else if (editor.text.length() < editor.maxLength) {
-            if (editor.callsign) {
+            if (editor.mode == EDITOR_CALLSIGN) {
                 key = toupper(key);
                 if (!isalnum(key) && key != '-') return;
+            } else if (editor.mode == EDITOR_NUMBER) {
+                const int number    = printedNumber(key);
+                const char symbol   = tolower(key) == 'm' ? '.' : tolower(key) == 'i' ? '-' : key;
+                if (number < 0 && symbol != '.' && symbol != '-') return;
+                key = number < 0 ? symbol : '0' + number;
             }
             editor.text += key;
         }
@@ -903,14 +1705,15 @@ namespace EPAPER_UI {
 
     void drawEditor() {
         header(editor.title, true, editor.backScreen);
-        text(editor.label, MARGIN, 46, FONT_TEXT);
+        text(fitText(editor.label, 162, FONT_TEXT), MARGIN, 46, FONT_TEXT);
         text(String(editor.text.length()) + " / " + String(editor.maxLength), SCREEN_W - MARGIN, 46, FONT_TEXT, lgfx::textdatum_t::middle_right);
-        const int h = editor.callsign ? 48 : 148;
+        const bool oneLine  = editor.mode != EDITOR_TEXT;
+        const int h         = oneLine ? 48 : 148;
         canvas.drawRect(MARGIN, 60, SCREEN_W - 2 * MARGIN, h, BLACK_);
         canvas.drawRect(MARGIN + 1, 61, SCREEN_W - 2 * MARGIN - 2, h - 2, BLACK_);
-        if (editor.callsign) {
+        if (oneLine) {
             text(editor.text + "_", MARGIN + 8, 84, FONT_BIG);
-            centered("Numbers and dash: sym", 128, FONT_TEXT);
+            centered(editor.mode == EDITOR_NUMBER ? "0: sym + microphone" : "Numbers and dash: sym", 128, FONT_TEXT);
         } else {
             wrappedText(editor.text + "_", MARGIN + 8, 78, SCREEN_W - 2 * MARGIN - 16, 23, 6, FONT_TEXT);
         }
@@ -975,10 +1778,11 @@ namespace EPAPER_UI {
             for (const Report& report : reports) states += "," + reportState(report);
             return states;
         }
+        if (winlinkScreen()) return String(winlinkStatus) + "," + String(MSG_Utils::getNumWLNKMails()) + "," + String(MSG_Utils::getPendingMessagesTo("WLNK-1"));
         if (screen != SCREEN_LAUNCHER && screen != SCREEN_APRS) return "";
         String data = Utils::createTimeString(now()).substring(0, 5) + String(batteryLevel()) + currentBeacon->callsign + String(MSG_Utils::getNumAPRSMessages());
         if (screen == SCREEN_APRS) {
-            data += MSG_Utils::getLastHeardTracker() + "," + String((millis() - lastTxTime) / 60000) + "," + String(lastTxTime != 0) + String(gps.satellites.value());
+            data += String(winlinkStatus) + "," + MSG_Utils::getLastHeardTracker() + "," + String((millis() - lastTxTime) / 60000) + "," + String(lastTxTime != 0) + String(gps.satellites.value());
             if (gps.location.isValid()) {
                 data += "," + String(gps.location.lat(), 4) + String(gps.location.lng(), 4);
                 data += String(gps.speed.kmph(), 0) + "," + String(gps.altitude.meters() / 10, 0);
@@ -1017,6 +1821,25 @@ namespace EPAPER_UI {
             case SCREEN_STATION:        drawStation(); break;
             case SCREEN_REPORTS:        drawReports(); break;
             case SCREEN_REPORT:         drawReport(); break;
+            case SCREEN_EXTRAS:         drawExtras(); break;
+            case SCREEN_CHOICE:             drawChoice(); break;
+            case SCREEN_CONFIG_STATION:     drawConfigStation(); break;
+            case SCREEN_CONFIG_SYMBOL:      drawConfigSymbol(); break;
+            case SCREEN_CONFIG_BEACON:      drawConfigBeacon(); break;
+            case SCREEN_CONFIG_LORA:        drawConfigLoRa(); break;
+            case SCREEN_FREQUENCY:          drawFrequency(); break;
+            case SCREEN_CONFIG_BATTERY:     drawConfigBattery(); break;
+            case SCREEN_CONFIG_BLUETOOTH:   drawConfigBluetooth(); break;
+            case SCREEN_CONFIG_MAIL:        drawConfigMail(); break;
+            case SCREEN_WINLINK:        drawWinlink(); break;
+            case SCREEN_WL_LOGIN:       drawWinlinkLogin(); break;
+            case SCREEN_WL_MAILBOX:     drawMailbox(); break;
+            case SCREEN_WL_MAIL:        drawServerMail(); break;
+            case SCREEN_WL_COMPOSE:     drawCompose(); break;
+            case SCREEN_WL_SAVED:       drawSavedMails(); break;
+            case SCREEN_WL_SAVED_MAIL:  drawSavedMail(); break;
+            case SCREEN_WL_ALIAS:       drawAlias(); break;
+            case SCREEN_COUNT:          break;
         }
         if (toastVisible) drawToast();
         present();
@@ -1045,9 +1868,7 @@ namespace EPAPER_UI {
             auto action = enterAction;
             if (action != nullptr) action();
         } else if (numberedItems.size() > 0) {      // the keys with 1-9 printed, with or without sym
-            const char* const letters = "wersdfzxc";
-            const char* found   = strchr(letters, tolower(key));
-            const int number    = isdigit(key) ? key - '0' : found != nullptr ? found - letters + 1 : 0;
+            const int number = printedNumber(key);
             if (number < 1 || number > (int)numberedItems.size()) return;
             auto action = numberedItems[number - 1];
             if (action != nullptr) action();
@@ -1077,6 +1898,7 @@ namespace EPAPER_UI {
     void drawSleepScreen() {
         const int messages = MSG_Utils::getNumAPRSMessages();
         if (messages > 0) MSG_Utils::loadMessagesFromMemory(0);
+        if (lastArrivalIsMail) loadSavedMails();
         canvas.fillScreen(WHITE_);
         centered("LoRa APRS", 34, FONT_HUGE);
         centered("Tracker", 68, FONT_HUGE);
@@ -1087,7 +1909,12 @@ namespace EPAPER_UI {
             centered(currentBeacon->callsign, 120, FONT_HUGE);
         }
         centered("Sleeping, LoRa listening", 150, FONT_TEXT);
-        if (messages > 0 && loadedAPRSMessages.size() > 0) {
+        if (lastArrivalIsMail && loadedWLNKMails.size() > 0) {
+            canvas.drawFastHLine(MARGIN, 168, SCREEN_W - 2 * MARGIN, BLACK_);
+            text("Winlink mail", MARGIN, 184, FONT_BOLD);
+            text(String(MSG_Utils::getNumWLNKMails()) + " saved", SCREEN_W - MARGIN, 184, FONT_TEXT, lgfx::textdatum_t::middle_right);
+            wrappedText(loadedWLNKMails.back(), MARGIN, 208, SCREEN_W - 2 * MARGIN, 20, 4, FONT_TEXT);
+        } else if (messages > 0 && loadedAPRSMessages.size() > 0) {
             const String& message   = loadedAPRSMessages.back();
             const int comma         = message.indexOf(",");
             String body             = message.substring(comma + 1);
@@ -1141,6 +1968,7 @@ namespace EPAPER_UI {
         canvas.setColorDepth(1);
         if (canvas.createSprite(SCREEN_W, SCREEN_H) == nullptr) logger.log(logging::LoggerLevel::LOGGER_LEVEL_ERROR, "TDeckPro", "No memory for the display");
         canvas.setTextWrap(false);
+        TDeckPro_Input::setup();
         panel->setBusyCallback([](const void*) {       // the refresh takes 0.7 s: keys and touches are not lost
             if (uiStarted) TDeckPro_Input::poll();
             delay(1);
@@ -1148,10 +1976,10 @@ namespace EPAPER_UI {
     }
 
     void start() {
-        TDeckPro_Input::setup();
         uiStarted       = true;
         currentBeacon   = &Config.beacons[myBeaconsIndex];
         knownMessages   = MSG_Utils::getNumAPRSMessages();
+        knownMails      = MSG_Utils::getNumWLNKMails();
         BATTERY_Utils::monitor();
         partialRefreshes = FULL_REFRESH_EVERY;
         drawScreen();
@@ -1159,15 +1987,19 @@ namespace EPAPER_UI {
     }
 
     void loop() {
-        const int messages = MSG_Utils::getNumAPRSMessages();
-        if (messages != knownMessages) {
-            if (messages > knownMessages && vibration) TDeckPro_Board::vibrate();
-            if (asleep && messages > knownMessages) {      // only a message for us changes the sleeping screen
+        const int messages  = MSG_Utils::getNumAPRSMessages();
+        const int mails     = MSG_Utils::getNumWLNKMails();
+        if (messages != knownMessages || mails != knownMails) {
+            const bool isNew = messages > knownMessages || mails > knownMails;
+            if (isNew) lastArrivalIsMail = mails > knownMails;
+            if (isNew && vibration) TDeckPro_Board::vibrate();
+            if (asleep && isNew) {      // only a message for us changes the sleeping screen
                 setCpuFrequencyMhz(240);
                 drawSleepScreen();
                 setCpuFrequencyMhz(80);
             }
-            knownMessages = messages;
+            knownMessages   = messages;
+            knownMails      = mails;
             if (screen == SCREEN_MESSAGE_LIST && messages > 0) MSG_Utils::loadMessagesFromMemory(0);
             if (screen == SCREEN_MESSAGE_LIST || screen == SCREEN_MESSAGES || screen == SCREEN_APRS || screen == SCREEN_LAUNCHER || screen == SCREEN_APRS_MENU) needsDraw = true;
         }
@@ -1195,9 +2027,10 @@ namespace EPAPER_UI {
             toastVisible    = false;
             needsDraw       = true;
         }
-        if (!needsDraw && millis() - lastLiveCheck > LIVE_INTERVAL) {
+        if (!needsDraw && millis() - lastLiveCheck > (winlinkScreen() ? WINLINK_INTERVAL : LIVE_INTERVAL)) {
             lastLiveCheck   = millis();
             needsDraw       = getLiveData() != liveData;
+            if (needsDraw && screen == SCREEN_WL_LOGIN && winlinkStatus == 5) screen = SCREEN_WL_MAILBOX;
         }
         if (needsDraw) drawScreen();
         if (sleepTimes[sleepIndex] != 0 && !bluetoothActive && millis() - lastActivity > sleepTimes[sleepIndex] * 1000UL) goToSleep();
@@ -1250,6 +2083,12 @@ namespace EPAPER_UI {
         } else {
             toast("Weather report received");
         }
+    }
+
+    bool leaveWebConfig() {
+        TDeckPro_Input::poll();
+        char key;
+        return TDeckPro_Input::readKey(key);
     }
 
     void showPoweredOff() {

@@ -67,6 +67,18 @@ namespace WIFI_Utils {
             WEB_Utils::setup();
             while (true) {
                 delay(50);
+                #ifdef TTGO_T_DECK_PRO
+                    if (EPAPER_UI::leaveWebConfig()) {
+                        logger.log(logging::LoggerLevel::LOGGER_LEVEL_WARN, "Main", "WebConfiguration Stopped!");
+                        WiFi.softAPdisconnect(true);
+                        if (Config.wifiAP.active) {     // GPS was not started
+                            Config.wifiAP.active = false;
+                            Config.writeFile();
+                            ESP.restart();
+                        }
+                        break;
+                    }
+                #endif
                 if (WiFi.softAPgetStationNum() > 0) {
                     noClientsTime = 0;
                 } else {

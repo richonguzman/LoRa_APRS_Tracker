@@ -22,12 +22,19 @@
 
 #include <TinyGPS++.h>
 #include "epaper_data.h"
+#include "configuration.h"
 #include "msg_utils.h"
 
 #define REPORT_WAIT_TIME    (2 * 60 * 1000)     // after this "No answer" is shown
 #define REPORT_LATE_TIME    (10 * 60 * 1000)    // and until this a late answer is still accepted
 
-extern TinyGPSPlus  gps;
+extern TinyGPSPlus          gps;
+extern Configuration        Config;
+extern Beacon               *currentBeacon;
+extern bool                 sendStandingUpdate;
+extern uint8_t              winlinkStatus;
+extern uint32_t             lastChallengeTime;
+extern std::vector<String>  loadedWLNKMails;
 
 std::vector<HeardStation> heardStations;
 uint32_t        heardCounter        = 0;
@@ -42,6 +49,7 @@ uint32_t        reportCounter       = 0;
 uint8_t         botRequest          = REPORT_NONE;      // the 9M2PJU-4 answers do not say what they answer: one request at a time
 uint32_t        botRequestTime      = 0;
 bool            botAnswered         = true;
+Mail            mail;
 
 
 namespace EPAPER_Data {
@@ -187,6 +195,57 @@ namespace EPAPER_Data {
         report.requestTime  = millis();
         MSG_Utils::addToOutputBuffer(0, report.service, report.query);
         return "";
+    }
+
+    // ------------------------------------------------------------ winlink
+
+    void winlinkCommand(const String& command) {
+        String cleaned = command;
+        cleaned.replace("{", "(");              // "{" starts the ack number
+        MSG_Utils::addToOutputBuffer(1, "WLNK-1", cleaned);
+    }
+
+    void loadSavedMails() {
+        loadedWLNKMails.clear();
+        if (MSG_Utils::getNumWLNKMails() > 0) MSG_Utils::loadMessagesFromMemory(1);
+    }
+
+    void closeWinlinkSession() {
+        MSG_Utils::cancelMessagesTo("WLNK-1");
+        lastChallengeTime   = 0;            // if not, the next login would repeat the old answer
+        winlinkStatus       = 0;
+    }
+
+    bool winlinkPasswordSet() {
+        const String& password = Config.winlink.password;
+        return password != "" && password != "NOPASS" && password != "ABCDEF";      // default values
+    }
+
+    bool validAddress(const String& value) {
+        for (size_t i = 0; i < value.length(); i++) {
+            char c = value[i];
+            if (!isalnum(c) && c != '-' && c != '.' && c != '@' && c != '_') return false;
+        }
+        return value.length() > 0;
+    }
+
+    bool addMailLine(const String& line) {
+        for (const String& previous : mail.lines) if (previous == line) return false;       // the output buffer discards repeated texts
+        mail.lines.push_back(line);
+        return true;
+    }
+
+    void sendWrittenMail() {
+        winlinkCommand(mail.replyTo > 0 ? "Y" + String(mail.replyTo) : "SP " + mail.addressee + " " + mail.subject);
+        for (const String& line : mail.lines) winlinkCommand(line);
+        winlinkCommand("/EX");
+        mail = {0, "", "", {}};
+    }
+
+    // ------------------------------------------------------------ extras
+
+    String commentBeaconPacket(const String& comment) {
+        return APRSPacketLib::generateBase91GPSBeaconPacket(currentBeacon->callsign, "APLRT1", Config.path, currentBeacon->overlay, APRSPacketLib::encodeGPSIntoBase91(gps.location.lat(), gps.location.lng(), gps.course.deg(), gps.speed.knots(), currentBeacon->symbol, Config.sendAltitude, gps.altitude.feet(), sendStandingUpdate, currentBeacon->ambiguityLevel)) + comment;
     }
 
 }
