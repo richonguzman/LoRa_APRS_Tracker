@@ -104,6 +104,9 @@ namespace GPS_Utils {
     bool probeBaudRate(uint32_t baud) {
         gpsSerial.end();
         delay(50);
+        #ifdef TTGO_T_DECK_PRO
+            gpsSerial.setRxBufferSize(2048);     // the e-paper refresh stops the main loop for 0.7 s
+        #endif
         gpsSerial.begin(baud, SERIAL_8N1, GPS_TX, GPS_RX);
         uint32_t validSentences = gps.passedChecksum();
         uint32_t probeStart     = millis();
@@ -166,6 +169,9 @@ namespace GPS_Utils {
             logger.log(logging::LoggerLevel::LOGGER_LEVEL_WARN, "GPS", "No NMEA data found, using default baud rate: %u", GPS_BAUD);
             gpsSerial.end();
             delay(50);
+            #ifdef TTGO_T_DECK_PRO
+                gpsSerial.setRxBufferSize(2048);     // the e-paper refresh stops the main loop for 0.7 s
+            #endif
             gpsSerial.begin(GPS_BAUD, SERIAL_8N1, GPS_TX, GPS_RX);
         }
     }

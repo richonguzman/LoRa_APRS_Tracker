@@ -29,6 +29,7 @@ namespace TDeckPro_Board {
     bool    isV11();                    // V1.0 and V1.1 have different pins for the display and touch resets
     bool    deviceFound(uint8_t address);
     bool    bootButtonPressed();
+    void    vibrate();
     void    prepareDeepSleep();         // everything off, BOOT button wakes the board
 
 }

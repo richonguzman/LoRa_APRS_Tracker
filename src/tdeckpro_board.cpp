@@ -100,6 +100,20 @@ namespace TDeckPro_Board {
         return digitalRead(BOARD_BOOT_PIN) == LOW;
     }
 
+    void vibrate() {
+        digitalWrite(BOARD_MOTOR_PIN, HIGH);            // V1.0: motor. V1.1: driver enabled
+        if (boardIsV11) {
+            delay(2);
+            BQ_Power::writeReg8(DRV2605_ADDR, 0x01, 0x00);      // out of standby, started from I2C
+            BQ_Power::writeReg8(DRV2605_ADDR, 0x03, 0x01);      // library 1
+            BQ_Power::writeReg8(DRV2605_ADDR, 0x04, 0x01);      // effect 1: strong click
+            BQ_Power::writeReg8(DRV2605_ADDR, 0x05, 0x00);
+            BQ_Power::writeReg8(DRV2605_ADDR, 0x0C, 0x01);      // go
+        }
+        delay(200);
+        digitalWrite(BOARD_MOTOR_PIN, LOW);
+    }
+
     void prepareDeepSleep() {
         digitalWrite(KEYBOARD_LED, LOW);
         if (boardIsV11) digitalWrite(TOUCH_RST_V10, LOW);       // backlight

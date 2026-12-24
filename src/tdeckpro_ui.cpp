@@ -21,14 +21,19 @@
 #ifdef TTGO_T_DECK_PRO
 
 #include <APRSPacketLib.h>
+#include <Preferences.h>
+#include <functional>
 #include <TinyGPS++.h>
 #include <logger.h>
+#include <vector>
 #include <SPI.h>
 #include <gdeq/GxEPD2_310_GDEQ031T10.h>
 #include <M5GFX.h>
 #include "configuration.h"
-#include "battery_utils.h"
 #include "tdeckpro_board.h"
+#include "tdeckpro_input.h"
+#include "battery_utils.h"
+#include "power_utils.h"
 #include "epaper_ui.h"
 #include "bq_power.h"
 #include "msg_utils.h"
@@ -36,15 +41,22 @@
 #include "TimeLib.h"
 #include "utils.h"
 
-// First stage of this board: status screen to test the hardware. BOOT button = send beacon
+// Same screens as the T5S3 E-Paper (epaper_ui.cpp), designed for 240x320 and with a real keyboard
 
 #define SCREEN_W            240
 #define SCREEN_H            320
 #define HEADER_H            28
 #define MARGIN              8
+#define ROW_H               36
+#define ROWS_PER_PAGE       8
+#define MESSAGE_ROW_H       42
+#define MESSAGES_PER_PAGE   6
+#define APRS_MSG_MAX        67
 #define FULL_REFRESH_EVERY  15          // partial refreshes leave some ghosting
-#define STATUS_INTERVAL     10000       // min time between refreshes of the status screen
-#define NOTICE_TIME         5000
+#define LIVE_INTERVAL       10000       // min time between refreshes of the screens with changing data
+#define TOAST_TIME          4000
+#define TEST_BOX            30
+
 #define BLACK_              0x000000u    // rgb888
 #define WHITE_              0xFFFFFFu
 
@@ -58,27 +70,117 @@ extern uint8_t                  myBeaconsIndex;
 extern uint32_t                 lastTxTime;
 extern bool                     disableGPS;
 extern bool                     sendUpdate;
+extern bool                     digipeaterActive;
 extern String                   versionNumber;
+extern String                   versionDate;
+extern std::vector<String>      loadedAPRSMessages;
+extern const char*              symbolArray[];
+extern int                      symbolArraySize;
+extern const uint8_t            *symbolsAPRS[];
 
 GxEPD2_310_GDEQ031T10   *panel          = nullptr;      // created when the board revision (reset pin) is known
 M5Canvas                canvas;
+uint8_t                 partialRefreshes = FULL_REFRESH_EVERY;      // first one is full
+uint32_t                shownImage      = 0;            // hash of what the display shows
 
-bool        uiStarted           = false;
-bool        bootButtonHeld      = false;
-uint8_t     partialRefreshes    = FULL_REFRESH_EVERY;   // first one is full
-uint32_t    lastDraw            = 0;
-uint32_t    noticeTime          = 0;
-String      notice              = "";
-String      drawnData           = "";
-String      devicesFound        = "";
+const lgfx::IFont* const FONT_TEXT      = &fonts::FreeSans9pt7b;
+const lgfx::IFont* const FONT_BOLD      = &fonts::FreeSansBold9pt7b;
+const lgfx::IFont* const FONT_BIG       = &fonts::FreeSansBold12pt7b;
+const lgfx::IFont* const FONT_HUGE      = &fonts::FreeSansBold18pt7b;
+
+
+// ---------------------------------------------------------------- state
+
+enum Screen {
+    SCREEN_LAUNCHER, SCREEN_SETTINGS, SCREEN_TEST, SCREEN_APP2, SCREEN_APP3, SCREEN_APP4, SCREEN_APRS, SCREEN_APRS_MENU, SCREEN_CONFIG,
+    SCREEN_MESSAGES, SCREEN_MESSAGE_LIST, SCREEN_MESSAGE, SCREEN_THURSDAY, SCREEN_EDITOR, SCREEN_CONFIRM
+};
+
+struct Button {
+    int16_t x, y, w, h;
+    std::function<void()> action;
+};
+
+struct Item {
+    String  label;
+    String  value;
+    std::function<void()> action;       // nullptr = only information
+};
+
+struct Editor {
+    String  title;
+    String  label;
+    String  text;
+    size_t  maxLength;
+    bool    callsign;                   // only A-Z, 0-9 and "-"
+    String  enterLabel;
+    Screen  backScreen;
+    std::function<void(const String&)> done;
+};
+
+struct Confirm {
+    String  title;
+    String  text;
+    Screen  backScreen;
+    std::function<void()> action;
+};
+
+Preferences     preferences;
+bool            vibration           = true;
+
+bool            uiStarted           = false;
+bool            needsDraw           = false;            // drawn once at the end of the loop, whatever changed
+Screen          screen              = SCREEN_LAUNCHER;
+Screen          drawnScreen         = SCREEN_LAUNCHER;
+bool            hasBackScreen       = false;            // of the drawn screen: arrow in the banner or backspace key
+Screen          backScreen          = SCREEN_LAUNCHER;
+std::vector<Button> buttons;
+std::vector<std::function<void()>> numberedItems;       // opened also with the keys that have the number printed
+std::function<void()> enterAction   = nullptr;          // main button of the screen: enter key
+Editor          editor;
+Confirm         confirmBox;
+int             messagePage         = 0;
+int             messageIndex        = 0;
+int             knownMessages       = 0;
+bool            bootButtonHeld      = true;             // it must be released before it is read
+
+String          toastText           = "";
+uint32_t        toastTime           = 0;
+bool            toastVisible        = false;
+
+String          liveData            = "";               // changing data that is on the display now
+uint32_t        lastLiveCheck       = 0;
+
+String          testText            = "";
+String          testLastKey         = "---";
+int16_t         testX               = -1;
+int16_t         testY               = -1;
 
 
 namespace EPAPER_UI {
 
-    void present() {
+    void go(Screen newScreen) {
+        screen      = newScreen;
+        needsDraw   = true;
+    }
+
+    // ------------------------------------------------------------ refresh
+
+    uint32_t imageHash() {
+        const uint8_t* image    = static_cast<const uint8_t*>(canvas.getBuffer());
+        uint32_t hash           = 2166136261u;
+        for (size_t i = 0; i < SCREEN_W / 8 * SCREEN_H; i++) hash = (hash ^ image[i]) * 16777619u;
+        return hash;
+    }
+
+    void present(bool full = false) {
         if (panel == nullptr || canvas.getBuffer() == nullptr) return;
-        const uint8_t *image    = static_cast<const uint8_t*>(canvas.getBuffer());      // 1 bit per pixel, 1 = white
-        const bool full         = partialRefreshes >= FULL_REFRESH_EVERY;
+        const uint32_t hash     = imageHash();
+        if (hash == shownImage && !full) return;                                        // nothing to change
+        shownImage              = hash;
+        const uint8_t* image    = static_cast<const uint8_t*>(canvas.getBuffer());      // 1 bit per pixel, 1 = white
+        const bool typing       = screen == SCREEN_EDITOR || screen == SCREEN_TEST;     // no flashing between letters
+        full                    = full || (partialRefreshes >= FULL_REFRESH_EVERY && !typing);
         if (full) {
             panel->writeImageForFullRefresh(image, 0, 0, SCREEN_W, SCREEN_H);
         } else {
@@ -87,9 +189,10 @@ namespace EPAPER_UI {
         panel->refresh(!full);
         panel->writeImageAgain(image, 0, 0, SCREEN_W, SCREEN_H);        // reference for the next partial refresh
         panel->powerOff();
-        partialRefreshes        = full ? 0 : partialRefreshes + 1;
-        lastDraw                = millis();
+        partialRefreshes        = full ? 0 : min(partialRefreshes + 1, 255);
     }
+
+    // ------------------------------------------------------------ drawing helpers
 
     void text(const String& value, int x, int y, const lgfx::IFont* font, lgfx::textdatum_t datum = lgfx::textdatum_t::middle_left, uint32_t color = BLACK_) {
         canvas.setFont(font);
@@ -114,52 +217,121 @@ namespace EPAPER_UI {
         }
     }
 
-    void header(const String& title) {
-        canvas.fillScreen(WHITE_);
-        canvas.fillRect(0, 0, SCREEN_W, HEADER_H, BLACK_);
-        text(title, MARGIN, HEADER_H / 2, &fonts::FreeSansBold9pt7b, lgfx::textdatum_t::middle_left, WHITE_);
+    void centered(const String& value, int y, const lgfx::IFont* font) {
+        text(value, SCREEN_W / 2, y, font, lgfx::textdatum_t::middle_center);
     }
 
-    void line(int number, const String& name, const String& value) {
-        const int y = 84 + number * 21;
-        text(name, MARGIN, y, &fonts::FreeSansBold9pt7b);
-        text(value, 84, y, &fonts::FreeSans9pt7b);
+    String fitText(const String& value, int width, const lgfx::IFont* font) {
+        canvas.setFont(font);
+        if (canvas.textWidth(value.c_str()) <= width) return value;
+        String fitted = value;
+        while (fitted.length() > 0 && canvas.textWidth((fitted + "...").c_str()) > width) fitted.remove(fitted.length() - 1);
+        return fitted + "...";
     }
 
-    String getStatus() {            // the screen is only refreshed if some of this changes
-        String data = MSG_Utils::getLastHeardTracker() + "," + String(MSG_Utils::getNumAPRSMessages()) + "," + BATTERY_Utils::getBatteryInfoVoltage();
-        data += "," + String(lastTxTime == 0 ? 0 : (millis() - lastTxTime) / 60000 + 1) + "," + String(gps.satellites.value()) + "," + String(minute());
-        if (gps.location.isValid()) data += "," + String(gps.location.lat(), 4) + "," + String(gps.location.lng(), 4);
-        return data + notice;
-    }
-
-    void drawStatus() {
-        drawnData = getStatus();
-        header("LoRa APRS Tracker");
-        text(currentBeacon->callsign, MARGIN, 52, &fonts::FreeSansBold18pt7b);
-        if (disableGPS) {
-            line(0, "GPS", "off");
-        } else if (gps.charsProcessed() < 10) {
-            line(0, "GPS", "no data received");
-        } else if (!gps.location.isValid()) {
-            line(0, "GPS", "searching, " + String(gps.satellites.value()) + " sat");
-        } else {
-            line(0, "GPS", String(gps.location.lat(), 3) + " " + String(gps.location.lng(), 3));
+    void addButton(int x, int y, int w, int h, std::function<void()> action) {
+        if (x < 2 * MARGIN) {                       // up to the edge of the display: easier to touch
+            w += x;
+            x = 0;
         }
-        line(1, "Time",     Utils::createTimeString(now()).substring(0, 5) + " UTC");
-        line(2, "LoRa",     "F" + String(loraIndex + 1) + "  " + String(currentLoRaType->frequency / 1000000.0, 3));
-        line(3, "Last Rx",  MSG_Utils::getLastHeardTracker());
-        line(4, "Last Tx",  lastTxTime == 0 ? String("---") : String((millis() - lastTxTime) / 60000) + " min ago");
-        line(5, "Msgs",     String(MSG_Utils::getNumAPRSMessages()));
-        line(6, "Battery",  BATTERY_Utils::getBatteryInfoVoltage() + " V  " + String(BQ_Power::batteryCurrent()) + " mA");
-        line(7, "Board",    String(TDeckPro_Board::isV11() ? "V1.1" : "V1.0") + "  v" + versionNumber);
-        canvas.drawFastHLine(MARGIN, 250, SCREEN_W - 2 * MARGIN, BLACK_);
-        wrappedText(notice != "" ? notice : devicesFound, MARGIN, 262, SCREEN_W - 2 * MARGIN, 16, 3, &fonts::Font2);
-        text("BOOT = send beacon", SCREEN_W / 2, 311, &fonts::Font2, lgfx::textdatum_t::middle_center);
-        present();
+        if (x + w > SCREEN_W - 2 * MARGIN) w = SCREEN_W - x;
+        buttons.push_back({(int16_t)x, (int16_t)y, (int16_t)w, (int16_t)h, action});
+    }
+
+    void button(int x, int y, int w, int h, const String& label, std::function<void()> action, bool filled = false) {
+        if (filled) {
+            canvas.fillRoundRect(x, y, w, h, 6, BLACK_);
+        } else {
+            canvas.drawRoundRect(x, y, w, h, 6, BLACK_);
+        }
+        text(label, x + w / 2, y + h / 2, FONT_BOLD, lgfx::textdatum_t::middle_center, filled ? WHITE_ : BLACK_);
+        addButton(x, y, w, h, action);
+    }
+
+    int batteryLevel() {                            // -1 = no reading
+        const float voltage = BATTERY_Utils::getBatteryInfoVoltage().toFloat();
+        if (voltage < 1.5) return -1;
+        String percent = BATTERY_Utils::getPercentVoltageBattery(voltage);
+        percent.trim();
+        return constrain((int)percent.toInt(), 0, 100);
+    }
+
+    void drawBattery() {                            // battery shape filled up to its charge, on the black banner
+        const int level = batteryLevel();
+        if (level < 0) return;
+        const int w     = 24;
+        const int h     = 13;
+        const int x     = SCREEN_W - 6 - w - 2;
+        const int y     = 7;
+        canvas.drawRoundRect(x, y, w, h, 3, WHITE_);
+        canvas.fillRect(x + w, y + 4, 2, h - 8, WHITE_);
+        const int charged = (w - 4) * level / 100;
+        if (charged > 0) canvas.fillRect(x + 2, y + 2, charged, h - 4, WHITE_);
+    }
+
+    void header(const String& title, bool hasBack = false, Screen back = SCREEN_LAUNCHER) {
+        canvas.fillRect(0, 0, SCREEN_W, HEADER_H, BLACK_);
+        int x           = MARGIN;
+        hasBackScreen   = hasBack;
+        backScreen      = back;
+        if (hasBack) {
+            canvas.fillTriangle(MARGIN, HEADER_H / 2, MARGIN + 10, HEADER_H / 2 - 8, MARGIN + 10, HEADER_H / 2 + 8, WHITE_);
+            addButton(0, 0, 80, HEADER_H + 8, [back]() { go(back); });
+            x = 28;
+        }
+        text(fitText(title, SCREEN_W - 40 - x, FONT_BOLD), x, HEADER_H / 2, FONT_BOLD, lgfx::textdatum_t::middle_left, WHITE_);
+        drawBattery();
+    }
+
+    void list(const std::vector<Item>& items, bool numbered = false) {
+        int y = HEADER_H + 2;
+        for (size_t i = 0; i < items.size() && i < ROWS_PER_PAGE; i++) {
+            const Item& item    = items[i];
+            const String label  = (numbered ? String(i + 1) + ". " : String("")) + item.label;
+            text(label, MARGIN, y + ROW_H / 2, FONT_BOLD);
+            canvas.setFont(FONT_BOLD);
+            const int space     = SCREEN_W - 2 * MARGIN - 8 - canvas.textWidth(label.c_str());
+            if (item.value != "") text(fitText(item.value, space, FONT_TEXT), SCREEN_W - MARGIN, y + ROW_H / 2, FONT_TEXT, lgfx::textdatum_t::middle_right);
+            canvas.drawFastHLine(MARGIN, y + ROW_H - 1, SCREEN_W - 2 * MARGIN, BLACK_);
+            if (item.action != nullptr) addButton(0, y, SCREEN_W, ROW_H, item.action);
+            if (numbered) numberedItems.push_back(item.action);
+            y += ROW_H;
+        }
+    }
+
+    void drawSymbol(int x, int y, int scale) {
+        for (int i = 0; i < symbolArraySize; i++) {
+            if (currentBeacon->symbol != symbolArray[i]) continue;
+            for (int line = 0; line < 14; line++) {
+                for (int column = 0; column < 16; column++) {
+                    if (symbolsAPRS[i][line * 2 + column / 8] & (0x80 >> (column % 8))) canvas.fillRect(x + column * scale, y + line * scale, scale, scale, BLACK_);
+                }
+            }
+            return;
+        }
+        text(currentBeacon->symbol, x + 8 * scale, y + 7 * scale, FONT_HUGE, lgfx::textdatum_t::middle_center);
+    }
+
+    // ------------------------------------------------------------ notices
+
+    void drawToast() {
+        const int y = HEADER_H + 6;
+        const int h = 94;
+        canvas.fillRect(MARGIN - 4, y, SCREEN_W - 2 * MARGIN + 8, h, WHITE_);
+        for (int i = 0; i < 3; i++) canvas.drawRect(MARGIN - 4 + i, y + i, SCREEN_W - 2 * MARGIN + 8 - 2 * i, h - 2 * i, BLACK_);
+        wrappedText(toastText, MARGIN + 6, y + 17, SCREEN_W - 2 * MARGIN - 12, 20, 4, FONT_BOLD);
+    }
+
+    void toast(const String& value) {               // it does not stop the tracker
+        if (value == "") return;
+        toastText       = value;
+        toastTime       = millis();
+        toastVisible    = true;
+        needsDraw       = true;
     }
 
     void bootMessage(const String& title, const String* const lines[], int count) {
+        canvas.fillScreen(WHITE_);
         header(title);
         int y = 60;
         for (int i = 0; i < count; i++) {
@@ -170,10 +342,6 @@ namespace EPAPER_UI {
             y += 26;
         }
         present();
-    }
-
-    void centered(const String& value, int y, const lgfx::IFont* font) {
-        text(value, SCREEN_W / 2, y, font, lgfx::textdatum_t::middle_center);
     }
 
     void bootScreen(const String& version) {
@@ -189,11 +357,11 @@ namespace EPAPER_UI {
         }
         centered("by CE2RXU", 270, &fonts::FreeSansBold9pt7b);
         centered("v" + versionNumber + "  " + version, 296, &fonts::FreeSans9pt7b);
-        partialRefreshes = FULL_REFRESH_EVERY;
-        present();
+        present(true);
     }
 
     void webConfigScreen(const String& network, const String& password, const String& address) {
+        canvas.fillScreen(WHITE_);
         header("Setup from your phone");
         text("1. Join this WiFi:", MARGIN, 54, &fonts::FreeSansBold9pt7b);
         text(network, 28, 82, &fonts::FreeSansBold12pt7b);
@@ -203,48 +371,560 @@ namespace EPAPER_UI {
         text(address, 28, 214, &fonts::FreeSansBold12pt7b);
         text("3. Set your callsign", MARGIN, 262, &fonts::FreeSansBold9pt7b);
         text("and save", 28, 284, &fonts::FreeSansBold9pt7b);
-        partialRefreshes = FULL_REFRESH_EVERY;
-        present();
+        present(true);
     }
 
-    void showNotice(const String& value) {
-        notice      = value;
-        noticeTime  = millis();
+    // ------------------------------------------------------------ screens
+
+    bool callsignMissing() {
+        return APRSPacketLib::checkNocall(currentBeacon->callsign);
     }
+
+    bool callsignReady() {                          // warns if there is no callsign to transmit
+        if (!callsignMissing()) return true;
+        toast("Set your callsign first: Board Settings > Web configuration");
+        return false;
+    }
+
+    void askConfirm(const String& title, const String& value, std::function<void()> action) {
+        confirmBox = {title, value, screen, action};
+        go(SCREEN_CONFIRM);
+    }
+
+    void drawConfirm() {
+        header(confirmBox.title, true, confirmBox.backScreen);
+        wrappedText(confirmBox.text, MARGIN, 80, SCREEN_W - 2 * MARGIN, 24, 6, FONT_TEXT);
+        enterAction = []() {
+            auto action = confirmBox.action;        // the action may open another screen
+            action();
+        };
+        button(MARGIN, 250, 104, 44, "Cancel", []() { go(confirmBox.backScreen); });
+        button(SCREEN_W - MARGIN - 104, 250, 104, 44, "Confirm", enterAction, true);
+    }
+
+    void restart(const String& reason) {
+        const String line = "Restarting...";
+        const String* const lines[] = {&line};
+        bootMessage(reason, lines, 1);
+        ESP.restart();
+    }
+
+    void tile(int column, int line, const String& title, const String& subtitle, const String& extra, Screen target) {
+        const int w     = 108;
+        const int h     = 80;
+        const int x     = MARGIN + column * (w + 8);
+        const int y     = 132 + line * (h + 8);
+        for (int i = 0; i < 2; i++) canvas.drawRoundRect(x + i, y + i, w - 2 * i, h - 2 * i, 10 - i, BLACK_);
+        text(title, x + w / 2, y + 21, FONT_TEXT, lgfx::textdatum_t::middle_center);
+        text(subtitle, x + w / 2, y + 41, FONT_TEXT, lgfx::textdatum_t::middle_center);
+        text(extra, x + w / 2, y + 63, FONT_TEXT, lgfx::textdatum_t::middle_center);
+        addButton(x, y, w, h, [target]() { go(target); });
+    }
+
+    void drawDateTime(int y, const lgfx::IFont* font) {     // date on the left, UTC time from the middle of the screen
+        const time_t timeNow = now();
+        text(Utils::createDateString(timeNow), MARGIN, y, font);
+        text(Utils::createTimeString(timeNow).substring(0, 5) + " (UTC)", SCREEN_W / 2 + 12, y, font);
+    }
+
+    void drawLauncher() {
+        header("LoRa APRS Tracker");
+        drawDateTime(44, FONT_TEXT);
+        if (callsignMissing()) {
+            centered("NO CALLSIGN", 76, FONT_BIG);
+        } else {
+            centered(currentBeacon->callsign, 76, FONT_HUGE);
+        }
+        button(MARGIN, 100, SCREEN_W - 2 * MARGIN, 26, "Board Settings", []() { go(SCREEN_SETTINGS); });
+        const int messages = MSG_Utils::getNumAPRSMessages();
+        tile(0, 0, "LoRa APRS", "Tracker", messages == 0 ? String("") : String(messages) + (messages == 1 ? " message" : " messages"), SCREEN_APRS);
+        tile(1, 0, "App 2", "soon", "", SCREEN_APP2);
+        tile(0, 1, "App 3", "soon", "", SCREEN_APP3);
+        tile(1, 1, "App 4", "soon", "", SCREEN_APP4);
+        centered("v" + versionNumber + "  " + versionDate, 310, FONT_TEXT);
+    }
+
+    void drawPlaceholder(const String& title) {
+        header(title, true);
+        centered("Coming soon", 150, FONT_BIG);
+        centered("APRS keeps running", 185, FONT_TEXT);
+    }
+
+    void openWebConfig() {
+        askConfirm("Web configuration", "Restart with WiFi on, to configure the tracker from your phone?", []() {
+            Config.wifiAP.active = true;
+            if (Config.writeFile()) {
+                restart("Web configuration");
+            } else {
+                Config.wifiAP.active = false;
+                go(confirmBox.backScreen);
+                toast("Configuration could not be saved");
+            }
+        });
+    }
+
+    void drawSettings() {
+        header("Board Settings", true);
+        list({
+            {"GPS", Config.disableGPS ? "Off" : "On", []() {
+                askConfirm("GPS", Config.disableGPS ? "Turn GPS on and restart?" : "Turn GPS off and restart?", []() {
+                    Config.disableGPS = !Config.disableGPS;
+                    Config.writeFile();
+                    restart("GPS changed");
+                });
+            }},
+            {"Vibrate on message", vibration ? "On" : "Off", []() {
+                vibration = !vibration;
+                preferences.putBool("vibration", vibration);
+                if (vibration) TDeckPro_Board::vibrate();
+                needsDraw = true;
+            }},
+            {"Battery", BATTERY_Utils::getBatteryInfoVoltage() + " V  " + String(BQ_Power::batteryCurrent()) + " mA", nullptr},
+            {"Board", TDeckPro_Board::isV11() ? "V1.1" : "V1.0", nullptr},
+            {"Test keyboard, touch", "", []() { go(SCREEN_TEST); }},
+            {"Web configuration", "", openWebConfig},
+            {"Restart", "", []() { askConfirm("Restart", "Restart the tracker?", []() { restart("See you soon"); }); }},
+            {"Power off", "", []() { askConfirm("Power off", "LoRa and GPS stop too. Press BOOT to start again.", []() { POWER_Utils::shutdown(); }); }}
+        });
+    }
+
+    void sendBeacon() {
+        if (!callsignReady()) return;
+        if (disableGPS) {
+            toast("GPS is off: no position to send");
+            return;
+        }
+        sendUpdate = true;
+        toast(gps.location.isValid() ? "Sending beacon" : "Beacon goes out when GPS has a position");
+    }
+
+    void drawAprs() {
+        header("LoRa APRS Tracker", true);
+        text(callsignMissing() ? String("NO CALLSIGN") : currentBeacon->callsign, MARGIN, 50, callsignMissing() ? FONT_BIG : FONT_HUGE);
+        drawSymbol(SCREEN_W - MARGIN - 32, 36, 2);
+        drawDateTime(76, FONT_TEXT);
+        canvas.drawFastHLine(MARGIN, 87, SCREEN_W - 2 * MARGIN, BLACK_);
+
+        if (disableGPS) {
+            text("GPS off", MARGIN, 104, FONT_BOLD);
+        } else if (!gps.location.isValid()) {
+            text("Waiting for GPS...", MARGIN, 104, FONT_BOLD);
+            text("Satellites: " + String(gps.satellites.value()), MARGIN, 128, FONT_TEXT);
+        } else {
+            const double latitude   = gps.location.lat();
+            const double longitude  = gps.location.lng();
+            text(String(latitude, 4), MARGIN, 101, FONT_BIG);
+            text(String(longitude, 4), SCREEN_W - MARGIN, 101, FONT_BIG, lgfx::textdatum_t::middle_right);
+            text(String(Utils::getMaidenheadLocator(latitude, longitude, 8)), MARGIN, 122, FONT_TEXT);
+            text(String(gps.satellites.value()) + " satellites", SCREEN_W / 2 + 12, 122, FONT_TEXT);
+            const String values[]   = {String(gps.speed.kmph(), 0), String(gps.altitude.meters(), 0), gps.speed.kmph() < 1 ? String("---") : String(gps.course.deg(), 0)};
+            const char* names[]     = {"km/h", "m alt", "course"};
+            for (int i = 0; i < 3; i++) {
+                const int center = 42 + i * 78;
+                text(values[i], center, 145, FONT_BIG, lgfx::textdatum_t::middle_center);
+                text(names[i], center, 164, FONT_TEXT, lgfx::textdatum_t::middle_center);
+            }
+        }
+        canvas.drawFastHLine(MARGIN, 176, SCREEN_W - 2 * MARGIN, BLACK_);
+        const char* names[]     = {"LoRa", "Last Rx", "Last Tx"};
+        const String values[]   = {
+            "F" + String(loraIndex + 1) + "  " + String(currentLoRaType->frequency / 1000000.0, 3),
+            MSG_Utils::getLastHeardTracker(),
+            lastTxTime == 0 ? String("---") : String((millis() - lastTxTime) / 60000) + " min ago"
+        };
+        for (int i = 0; i < 3; i++) {
+            text(names[i], MARGIN, 190 + i * 20, FONT_BOLD);
+            text(values[i], 88, 190 + i * 20, FONT_TEXT);
+        }
+        button(MARGIN, 245, 108, 32, "Beacon", sendBeacon, true);
+        button(SCREEN_W - MARGIN - 108, 245, 108, 32, "Msgs: " + String(MSG_Utils::getNumAPRSMessages()), []() { go(SCREEN_MESSAGES); });
+        button(MARGIN, 283, 108, 32, "Menu", []() { go(SCREEN_APRS_MENU); });
+        button(SCREEN_W - MARGIN - 108, 283, 108, 32, "Heard", []() { toast("Heard Stations: coming in the next stage"); });
+    }
+
+    void drawAprsMenu() {
+        header("APRS menu", true, SCREEN_APRS);
+        auto soon = []() { toast("Coming in the next stage"); };
+        list({
+            {"Messages",        String(MSG_Utils::getNumAPRSMessages()), []() { go(SCREEN_MESSAGES); }},
+            {"Configuration",   "", []() { go(SCREEN_CONFIG); }},
+            {"Reports",         "soon", soon},
+            {"Heard Stations",  "soon", soon},
+            {"Winlink / Mail",  "soon", soon},
+            {"Extras",          "soon", soon}
+        }, true);
+    }
+
+    void drawConfig() {
+        header("Configuration", true, SCREEN_APRS_MENU);
+        list({
+            {"My station",      callsignMissing() ? String("NOT SET") : currentBeacon->callsign, nullptr},
+            {"LoRa",            String(currentLoRaType->frequency / 1000000.0, 3) + " MHz", nullptr},
+            {"Web configuration", "", openWebConfig}
+        });
+        wrappedText("Changing them on this screen comes in the next stages.", MARGIN, 165, SCREEN_W - 2 * MARGIN, 18, 3, FONT_TEXT);
+    }
+
+    // ------------------------------------------------------------ messages
+
+    void openEditor(const Editor& newEditor) {
+        editor = newEditor;
+        go(SCREEN_EDITOR);
+    }
+
+    void openMessages() {
+        if (MSG_Utils::getNumAPRSMessages() == 0) {
+            toast("No messages saved");
+            return;
+        }
+        MSG_Utils::loadMessagesFromMemory(0);
+        messagePage = 0;
+        go(SCREEN_MESSAGE_LIST);
+    }
+
+    void sendMessageTo(const String& station, Screen back) {
+        openEditor({"To " + station, "Message", "", APRS_MSG_MAX, false, "Send", back, [station](const String& value) {
+            MSG_Utils::addToOutputBuffer(0, station, value);
+            go(SCREEN_MESSAGES);
+            toast("Sending to " + station);
+        }});
+    }
+
+    void writeMessage() {
+        if (!callsignReady()) return;
+        openEditor({"Write message", "To (callsign)", "", 9, true, "Next", SCREEN_MESSAGES, [](const String& value) {
+            sendMessageTo(value, SCREEN_MESSAGES);
+        }});
+    }
+
+    void deleteMessages() {
+        if (MSG_Utils::getNumAPRSMessages() == 0) {
+            toast("No messages saved");
+            return;
+        }
+        askConfirm("Delete", "Delete all the APRS messages?", []() {
+            MSG_Utils::deleteFile(0);
+            MSG_Utils::clearAPRSMessages();
+            knownMessages = 0;
+            go(SCREEN_MESSAGES);
+        });
+    }
+
+    void drawMessages() {
+        header("Messages", true, SCREEN_APRS);
+        list({
+            {"Read",            String(MSG_Utils::getNumAPRSMessages()), openMessages},
+            {"Write",           "", writeMessage},
+            {"Delete all",      "", deleteMessages},
+            {"APRSThursday",    "", []() { go(SCREEN_THURSDAY); }}
+        });
+    }
+
+    void drawMessageList() {
+        header("Messages", true, SCREEN_MESSAGES);
+        const int total = loadedAPRSMessages.size();
+        const int pages = max(1, (total + MESSAGES_PER_PAGE - 1) / MESSAGES_PER_PAGE);
+        messagePage     = constrain(messagePage, 0, pages - 1);
+        for (int i = 0; i < MESSAGES_PER_PAGE; i++) {
+            const int index = total - 1 - (messagePage * MESSAGES_PER_PAGE + i);        // newest first
+            if (index < 0) break;
+            const String& message   = loadedAPRSMessages[index];
+            const int comma         = message.indexOf(",");
+            const int y             = HEADER_H + 2 + i * MESSAGE_ROW_H;
+            String preview          = message.substring(comma + 1);
+            preview.trim();
+            text(message.substring(0, comma), MARGIN, y + 11, FONT_BOLD);
+            text(fitText(preview, SCREEN_W - 2 * MARGIN, FONT_TEXT), MARGIN, y + 31, FONT_TEXT);
+            canvas.drawFastHLine(MARGIN, y + MESSAGE_ROW_H - 1, SCREEN_W - 2 * MARGIN, BLACK_);
+            addButton(0, y, SCREEN_W, MESSAGE_ROW_H, [index]() {
+                messageIndex = index;
+                go(SCREEN_MESSAGE);
+            });
+        }
+        if (pages > 1) {
+            if (messagePage > 0) button(MARGIN, 287, 76, 29, "Newer", []() { messagePage--; needsDraw = true; });
+            centered(String(messagePage + 1) + " / " + String(pages), 302, FONT_TEXT);
+            if (messagePage < pages - 1) button(SCREEN_W - MARGIN - 76, 287, 76, 29, "Older", []() { messagePage++; needsDraw = true; });
+        }
+    }
+
+    void drawMessage() {
+        header("Message", true, SCREEN_MESSAGE_LIST);
+        if (messageIndex < 0 || messageIndex >= (int)loadedAPRSMessages.size()) return;
+        const String& message   = loadedAPRSMessages[messageIndex];
+        const int comma         = message.indexOf(",");
+        const String sender     = message.substring(0, comma);
+        String body             = message.substring(comma + 1);
+        body.trim();
+        text("From", MARGIN, 50, FONT_TEXT);
+        text(sender, 56, 50, FONT_BIG);
+        canvas.drawFastHLine(MARGIN, 68, SCREEN_W - 2 * MARGIN, BLACK_);
+        wrappedText(body, MARGIN, 86, SCREEN_W - 2 * MARGIN, 22, 8, FONT_TEXT);
+        enterAction = [sender]() {
+            if (callsignReady()) sendMessageTo(sender, SCREEN_MESSAGE);
+        };
+        button(MARGIN, 276, SCREEN_W - 2 * MARGIN, 38, "Reply", enterAction, true);
+    }
+
+    void thursdayMessage(const String& title, const String& station, const String& prefix) {
+        if (!callsignReady()) return;
+        openEditor({title, "Message", "Happy #APRSThursday from LoRa Tracker 73!", APRS_MSG_MAX - prefix.length(), false, "Send", SCREEN_THURSDAY, [station, prefix](const String& value) {
+            MSG_Utils::addToOutputBuffer(0, station, prefix + value);
+            go(SCREEN_THURSDAY);
+            toast("Sending to " + station);
+        }});
+    }
+
+    void thursdayCommand(const String& command, const String& notice) {
+        if (!callsignReady()) return;
+        MSG_Utils::addToOutputBuffer(0, "ANSRVR", command);
+        toast(notice);
+    }
+
+    void drawThursday() {
+        header("APRSThursday", true, SCREEN_MESSAGES);
+        list({
+            {"Check in",        "", []() { thursdayMessage("Check in", "APRSPH", "HOTG "); }},
+            {"Join",            "", []() { thursdayMessage("Join", "ANSRVR", "CQ HOTG "); }},
+            {"Unsubscribe",     "", []() { thursdayCommand("U HOTG", "Unsubscribing from APRSThursday"); }},
+            {"Keep subscribed", "+12 h", []() { thursdayCommand("K HOTG", "Subscribed for 12 more hours"); }}
+        });
+    }
+
+    // ------------------------------------------------------------ editor
+
+    void editorDone() {
+        String value = editor.text;
+        value.trim();
+        if (value.length() == 0) return;
+        auto done = editor.done;                    // it may open another editor
+        done(value);
+    }
+
+    void editorKey(char key) {
+        if (key == KEY_ENTER) {
+            editorDone();
+            return;
+        }
+        if (key == KEY_BACKSPACE) {
+            if (editor.text.length() > 0) editor.text.remove(editor.text.length() - 1);
+        } else if (editor.text.length() < editor.maxLength) {
+            if (editor.callsign) {
+                key = toupper(key);
+                if (!isalnum(key) && key != '-') return;
+            }
+            editor.text += key;
+        }
+        needsDraw = true;
+    }
+
+    void drawEditor() {
+        header(editor.title, true, editor.backScreen);
+        text(editor.label, MARGIN, 46, FONT_TEXT);
+        text(String(editor.text.length()) + " / " + String(editor.maxLength), SCREEN_W - MARGIN, 46, FONT_TEXT, lgfx::textdatum_t::middle_right);
+        const int h = editor.callsign ? 48 : 148;
+        canvas.drawRect(MARGIN, 60, SCREEN_W - 2 * MARGIN, h, BLACK_);
+        canvas.drawRect(MARGIN + 1, 61, SCREEN_W - 2 * MARGIN - 2, h - 2, BLACK_);
+        if (editor.callsign) {
+            text(editor.text + "_", MARGIN + 8, 84, FONT_BIG);
+            centered("Numbers and dash: sym", 128, FONT_TEXT);
+        } else {
+            wrappedText(editor.text + "_", MARGIN + 8, 78, SCREEN_W - 2 * MARGIN - 16, 23, 6, FONT_TEXT);
+        }
+        button(SCREEN_W - MARGIN - 128, 276, 128, 38, editor.enterLabel, editorDone, true);
+        text("or enter", MARGIN, 295, FONT_TEXT);
+    }
+
+    // ------------------------------------------------------------ keyboard and touch test
+
+    // corners and center of the display, to check that the touch matches the image
+    const int16_t testBoxes[][2] = {{0, HEADER_H}, {SCREEN_W - TEST_BOX, HEADER_H}, {(SCREEN_W - TEST_BOX) / 2, 160}, {0, SCREEN_H - TEST_BOX}, {SCREEN_W - TEST_BOX, SCREEN_H - TEST_BOX}};
+
+    void drawTest() {
+        header("Keyboard test", true, SCREEN_SETTINGS);
+        for (int i = 0; i < 5; i++) {
+            const int16_t x = testBoxes[i][0], y = testBoxes[i][1];
+            const bool touched = testX >= x && testX < x + TEST_BOX && testY >= y && testY < y + TEST_BOX;
+            if (touched) {
+                canvas.fillRect(x, y, TEST_BOX, TEST_BOX, BLACK_);
+            } else {
+                canvas.drawRect(x, y, TEST_BOX, TEST_BOX, BLACK_);
+            }
+            text(String(i + 1), x + TEST_BOX / 2, y + TEST_BOX / 2, &fonts::FreeSansBold9pt7b, lgfx::textdatum_t::middle_center, touched ? WHITE_ : BLACK_);
+        }
+        centered("Key: " + testLastKey, 43, &fonts::FreeSansBold9pt7b);
+        wrappedText(testText + "_", MARGIN, 78, SCREEN_W - 2 * MARGIN, 22, 4, &fonts::FreeSans9pt7b);
+        centered(testX < 0 ? String("Touch the numbers") : "Touch: " + String(testX) + ", " + String(testY), 212, &fonts::FreeSansBold9pt7b);
+        centered("Shift or sym: tap or hold", 236, FONT_TEXT);
+        centered("Alt + B: keyboard light", 254, FONT_TEXT);
+        centered("Arrow or BOOT: exit", 272, FONT_TEXT);
+        centered(String("Touch chip ") + TDeckPro_Input::touchChip(), 305, FONT_TEXT);
+        if (testX >= 0) {
+            canvas.drawFastHLine(testX - 8, testY, 17, BLACK_);
+            canvas.drawFastVLine(testX, testY - 8, 17, BLACK_);
+        }
+    }
+
+    void testKey(char key) {
+        if (key == KEY_BACKSPACE) {
+            testLastKey = "backspace";
+            if (testText.length() > 0) testText.remove(testText.length() - 1);
+        } else if (key == KEY_ENTER) {
+            testLastKey = "enter";
+            testText    = "";
+        } else {
+            testLastKey = key == ' ' ? String("space") : String(key);
+            if (testText.length() < APRS_MSG_MAX) testText += key;
+        }
+        needsDraw = true;
+    }
+
+    // ------------------------------------------------------------ navigation
+
+    String getLiveData() {
+        if (screen != SCREEN_LAUNCHER && screen != SCREEN_APRS) return "";
+        String data = Utils::createTimeString(now()).substring(0, 5) + String(batteryLevel()) + currentBeacon->callsign + String(MSG_Utils::getNumAPRSMessages());
+        if (screen == SCREEN_APRS) {
+            data += MSG_Utils::getLastHeardTracker() + "," + String((millis() - lastTxTime) / 60000) + "," + String(lastTxTime != 0) + String(gps.satellites.value());
+            if (gps.location.isValid()) {
+                data += "," + String(gps.location.lat(), 4) + String(gps.location.lng(), 4);
+                data += String(gps.speed.kmph(), 0) + "," + String(gps.altitude.meters() / 10, 0);
+            }
+        }
+        return data;
+    }
+
+    void drawScreen() {
+        needsDraw       = false;
+        buttons.clear();
+        numberedItems.clear();
+        enterAction     = nullptr;
+        const bool screenChanged = screen != drawnScreen;
+        drawnScreen     = screen;
+        liveData        = getLiveData();
+        lastLiveCheck   = millis();
+        canvas.fillScreen(WHITE_);
+        switch (screen) {
+            case SCREEN_LAUNCHER:       drawLauncher(); break;
+            case SCREEN_SETTINGS:       drawSettings(); break;
+            case SCREEN_TEST:           drawTest(); break;
+            case SCREEN_APP2:           drawPlaceholder("App 2"); break;
+            case SCREEN_APP3:           drawPlaceholder("App 3"); break;
+            case SCREEN_APP4:           drawPlaceholder("App 4"); break;
+            case SCREEN_APRS:           drawAprs(); break;
+            case SCREEN_APRS_MENU:      drawAprsMenu(); break;
+            case SCREEN_CONFIG:         drawConfig(); break;
+            case SCREEN_MESSAGES:       drawMessages(); break;
+            case SCREEN_MESSAGE_LIST:   drawMessageList(); break;
+            case SCREEN_MESSAGE:        drawMessage(); break;
+            case SCREEN_THURSDAY:       drawThursday(); break;
+            case SCREEN_EDITOR:         drawEditor(); break;
+            case SCREEN_CONFIRM:        drawConfirm(); break;
+        }
+        if (toastVisible) drawToast();
+        present();
+        if (screenChanged) TDeckPro_Input::discard(screen != SCREEN_EDITOR);    // they were for the previous screen. Keys typed for an editor are kept
+    }
+
+    void press(int x, int y) {
+        for (size_t i = 0; i < buttons.size(); i++) {
+            const Button& b = buttons[i];
+            if (x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h) {
+                auto action = b.action;             // the action may clear this list
+                action();
+                return;
+            }
+        }
+    }
+
+    void pressKey(char key) {
+        if (screen == SCREEN_EDITOR) {
+            editorKey(key);
+        } else if (screen == SCREEN_TEST) {
+            testKey(key);
+        } else if (key == KEY_BACKSPACE) {
+            if (hasBackScreen) go(backScreen);
+        } else if (key == KEY_ENTER) {
+            auto action = enterAction;
+            if (action != nullptr) action();
+        } else if (numberedItems.size() > 0) {      // the keys with 1-9 printed, with or without sym
+            const char* const letters = "wersdfzxc";
+            const char* found   = strchr(letters, tolower(key));
+            const int number    = isdigit(key) ? key - '0' : found != nullptr ? found - letters + 1 : 0;
+            if (number < 1 || number > (int)numberedItems.size()) return;
+            auto action = numberedItems[number - 1];
+            if (action != nullptr) action();
+        }
+    }
+
+    void readInputs() {
+        TDeckPro_Input::poll();
+        char key;
+        int16_t x, y;
+        const Screen before = screen;
+        while (screen == before && TDeckPro_Input::readKey(key)) pressKey(key);     // a new screen is drawn before more keys
+        if (screen != before) return;
+        if (TDeckPro_Input::readTap(x, y)) {
+            if (screen == SCREEN_TEST) {
+                testX       = x;
+                testY       = y;
+                needsDraw   = true;
+                logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "Touch", "x=%d y=%d", x, y);
+            }
+            press(x, y);
+        }
+    }
+
+    // ------------------------------------------------------------ public
 
     void begin() {
+        preferences.begin("tdeckpro", false);
+        vibration = preferences.getBool("vibration", true);
         panel = new GxEPD2_310_GDEQ031T10(EPD_CS, EPD_DC, TDeckPro_Board::isV11() ? EPD_RST_V11 : -1, EPD_BUSY);
         panel->selectSPI(SPI, SPISettings(4000000, MSBFIRST, SPI_MODE0));       // same bus as LoRa
         panel->init(0, true, 20, false);
         canvas.setColorDepth(1);
         if (canvas.createSprite(SCREEN_W, SCREEN_H) == nullptr) logger.log(logging::LoggerLevel::LOGGER_LEVEL_ERROR, "TDeckPro", "No memory for the display");
         canvas.setTextWrap(false);
+        panel->setBusyCallback([](const void*) {       // the refresh takes 0.7 s: keys and touches are not lost
+            if (uiStarted) TDeckPro_Input::poll();
+            delay(1);
+        });
     }
 
     void start() {
-        struct Device { uint8_t address; const char* name; };
-        const Device devices[] = {{0x34, "Keyboard"}, {0x1A, "Touch"}, {0x55, "Battery gauge"}, {0x6B, "Charger"}, {0x28, "Gyroscope"}, {0x23, "Light sensor"}};
-        for (const Device& device : devices) {
-            const bool found = TDeckPro_Board::deviceFound(device.address);
-            if (found) devicesFound += (devicesFound == "" ? "Found: " : ", ") + String(device.name);
-            logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "TDeckPro", "0x%02X %s: %s", device.address, device.name, found ? "found" : "not found");
-        }
+        TDeckPro_Input::setup();
         uiStarted       = true;
         currentBeacon   = &Config.beacons[myBeaconsIndex];
+        knownMessages   = MSG_Utils::getNumAPRSMessages();
         BATTERY_Utils::monitor();
-        drawStatus();
+        partialRefreshes = FULL_REFRESH_EVERY;
+        drawScreen();
     }
 
     void loop() {
-        const bool pressed = TDeckPro_Board::bootButtonPressed();
-        if (pressed && !bootButtonHeld) {
-            sendUpdate = true;
-            showNotice(gps.location.isValid() ? "Sending beacon" : "Beacon goes out when GPS has a position");
+        const int messages = MSG_Utils::getNumAPRSMessages();
+        if (messages != knownMessages) {
+            if (messages > knownMessages && vibration) TDeckPro_Board::vibrate();
+            knownMessages = messages;
+            if (screen == SCREEN_MESSAGE_LIST && messages > 0) MSG_Utils::loadMessagesFromMemory(0);
+            if (screen == SCREEN_MESSAGE_LIST || screen == SCREEN_MESSAGES || screen == SCREEN_APRS || screen == SCREEN_LAUNCHER || screen == SCREEN_APRS_MENU) needsDraw = true;
         }
+
+        const bool pressed = TDeckPro_Board::bootButtonPressed();
+        if (pressed && !bootButtonHeld) go(SCREEN_LAUNCHER);
         bootButtonHeld = pressed;
-        if (notice != "" && millis() - noticeTime > NOTICE_TIME) notice = "";
-        const uint32_t interval = notice != "" ? 1000 : STATUS_INTERVAL;
-        if (millis() - lastDraw > interval && getStatus() != drawnData) drawStatus();
+        readInputs();
+
+        if (toastVisible && millis() - toastTime > TOAST_TIME) {
+            toastVisible    = false;
+            needsDraw       = true;
+        }
+        if (!needsDraw && millis() - lastLiveCheck > LIVE_INTERVAL) {
+            lastLiveCheck   = millis();
+            needsDraw       = getLiveData() != liveData;
+        }
+        if (needsDraw) drawScreen();
     }
 
     // next stages of this board
@@ -253,7 +933,7 @@ namespace EPAPER_UI {
     void messageReceived(const String& sender, const String& message) {}
 
     void weatherReceived(const String& place, const String& summary, const String& temperature, const String& pressure, const String& humidity, const String& wind) {
-        showNotice(place + ": " + summary + ", " + temperature + ", " + pressure + ", " + humidity + ", " + wind);
+        toast(place + ": " + summary + ", " + temperature + ", " + pressure + ", " + humidity + ", " + wind);
     }
 
     void showPoweredOff() {
@@ -261,6 +941,7 @@ namespace EPAPER_UI {
         const String line2 = "Press BOOT to start";
         const String* const lines[] = {&line1, &line2};
         partialRefreshes = FULL_REFRESH_EVERY;
+        screen = SCREEN_LAUNCHER;
         bootMessage("LoRa APRS Tracker", lines, 2);
     }
 
@@ -289,7 +970,8 @@ void displayShow(const String& header, const String& line1, const String& line2,
         value.trim();
         if (value != "") message += (message == "" ? "" : "  ") + value;
     }
-    EPAPER_UI::showNotice(message);     // it does not stop the tracker
+    if (message == toastText && toastTime != 0 && millis() - toastTime < 60 * 1000) return;     // warnings repeated every second
+    EPAPER_UI::toast(message);
 }
 
 void displayShow(const String& header, const String& line1, const String& line2, int wait) {
