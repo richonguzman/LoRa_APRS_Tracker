@@ -30,6 +30,7 @@ namespace TDeckPro_Board {
     bool    deviceFound(uint8_t address);
     bool    bootButtonPressed();
     void    vibrate();
+    void    gpsPower(bool on);          // its memory keeps the backup supply
     bool    lightSleep(uint32_t milliseconds);      // LoRa keeps listening and GPS on. True if it was a key, a touch or BOOT
     void    prepareDeepSleep();         // everything off, BOOT button wakes the board
 

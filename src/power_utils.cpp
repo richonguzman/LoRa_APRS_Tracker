@@ -181,6 +181,9 @@ namespace POWER_Utils {
         #ifdef HELTEC_WIRELESS_TRACKER
             vext_ctrl_ON();
         #endif
+        #ifdef TTGO_T_DECK_PRO
+            TDeckPro_Board::gpsPower(true);
+        #endif
         gpsIsActive = true;
     }
 
@@ -198,6 +201,9 @@ namespace POWER_Utils {
         #endif
         #ifdef HELTEC_WIRELESS_TRACKER
             vext_ctrl_OFF();
+        #endif
+        #ifdef TTGO_T_DECK_PRO
+            TDeckPro_Board::gpsPower(false);
         #endif
         gpsIsActive = false;
     }

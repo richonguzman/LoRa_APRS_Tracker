@@ -294,10 +294,8 @@ void loop() {
         }
         SLEEP_Utils::checkIfGPSShouldSleep();
     } else {
-        if (millis() - lastGPSTime > txInterval) {
-            SLEEP_Utils::gpsWakeUp();
-        }
-        STATION_Utils::checkStandingUpdateTime();
+        if (SLEEP_Utils::gpsWakeUpIn() < 0) SLEEP_Utils::gpsWakeUp();
+        if (smartBeaconActive) STATION_Utils::checkStandingUpdateTime();
         if (millis() - refreshDisplayTime >= 1000) {
             #ifndef HAS_EPAPER
                 MENU_Utils::showOnScreen();

@@ -34,6 +34,7 @@
 extern logging::Logger  logger;
 extern bool             disableGPS;
 extern bool             operationDone;
+extern HardwareSerial   gpsSerial;
 
 bool    boardIsV11      = false;
 
@@ -154,6 +155,21 @@ namespace TDeckPro_Board {
         // neither a key nor BOOT: it must be a finger, not only a pulse of the touch chip
         if (userWake && digitalRead(BOARD_BOOT_PIN) == HIGH && digitalRead(KEYBOARD_INT) == HIGH) return TDeckPro_Input::fingerOnDisplay();
         return userWake;
+    }
+
+    void gpsPower(bool on) {
+        static uint32_t baud = GPS_BAUDRATE;
+        if (on) {
+            digitalWrite(BOARD_GPS_EN, HIGH);
+            gpsSerial.setRxBufferSize(2048);        // the e-paper refresh stops the main loop for 0.7 s
+            gpsSerial.begin(baud, SERIAL_8N1, GPS_TX, GPS_RX);
+        } else {
+            if (gpsSerial.baudRate() > 0) baud = gpsSerial.baudRate();
+            gpsSerial.end();
+            pinMode(GPS_RX, INPUT);                 // without power its pins must not be driven
+            pinMode(GPS_TX, INPUT);
+            digitalWrite(BOARD_GPS_EN, LOW);
+        }
     }
 
     void prepareDeepSleep() {

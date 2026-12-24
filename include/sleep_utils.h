@@ -26,6 +26,7 @@ namespace SLEEP_Utils {
 
     void gpsSleep();
     void gpsWakeUp();
+    int32_t gpsWakeUpIn();      // GPS Eco Mode: ms until the GPS is needed again, negative = now
     void checkIfGPSShouldSleep();
 
 }

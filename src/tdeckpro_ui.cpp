@@ -44,6 +44,7 @@
 #include "lora_utils.h"
 #include "winlink_utils.h"
 #include "station_utils.h"
+#include "sleep_utils.h"
 
 // Same screens as the T5S3 E-Paper (epaper_ui.cpp), designed for 240x320 and with a real keyboard
 
@@ -64,6 +65,8 @@
 #define TOAST_TIME          4000
 #define TEST_BOX            30
 #define GPS_WINDOW_MAX      1500        // max time awake waiting for a fresh GPS position
+#define GPS_ECO_INTERVAL    10000       // max between GPS reads in Eco Mode: the sooner it has a position the sooner it is off
+#define GPS_MAX_AGE         10000       // for the beacon with comment
 
 #define BLACK_              0x000000u    // rgb888
 #define WHITE_              0xFFFFFFu
@@ -81,6 +84,8 @@ extern uint32_t                 statusTime;
 extern bool                     sendStartTelemetry;
 extern uint32_t                 lastTxTime;
 extern bool                     disableGPS;
+extern bool                     gpsIsActive;            // false while GPS Eco Mode has it off
+extern bool                     smartBeaconActive;
 extern bool                     sendUpdate;
 extern bool                     digipeaterActive;
 extern bool                     sosActive;
@@ -603,7 +608,8 @@ namespace EPAPER_UI {
             return;
         }
         sendUpdate = true;
-        toast(gps.location.isValid() ? "Sending beacon" : "Beacon goes out when GPS has a position");
+        toast(gpsIsActive && gps.location.isValid() ? "Sending beacon" : "Beacon goes out when GPS has a position");
+        SLEEP_Utils::gpsWakeUp();
     }
 
     void openStations(Screen back) {
@@ -630,7 +636,7 @@ namespace EPAPER_UI {
             text(String(latitude, 4), MARGIN, 101, FONT_BIG);
             text(String(longitude, 4), SCREEN_W - MARGIN, 101, FONT_BIG, lgfx::textdatum_t::middle_right);
             text(String(Utils::getMaidenheadLocator(latitude, longitude, 8)), MARGIN, 122, FONT_TEXT);
-            text(String(gps.satellites.value()) + " satellites", SCREEN_W / 2 + 12, 122, FONT_TEXT);
+            text(gpsIsActive ? String(gps.satellites.value()) + " satellites" : String("GPS asleep"), SCREEN_W / 2 + 12, 122, FONT_TEXT);
             const String values[]   = {String(gps.speed.kmph(), 0), String(gps.altitude.meters(), 0), gps.speed.kmph() < 1 ? String("---") : String(gps.course.deg(), 0)};
             const char* names[]     = {"km/h", "m alt", "course"};
             for (int i = 0; i < 3; i++) {
@@ -903,6 +909,14 @@ namespace EPAPER_UI {
                     currentBeacon->smartBeaconSetting = index;
                     saveConfig();
                 });
+            }},
+            {"GPS Eco Mode",    onOff(currentBeacon->gpsEcoMode), []() {
+                toggle(&currentBeacon->gpsEcoMode);
+                if (currentBeacon->gpsEcoMode) {
+                    toast("GPS is off between beacons: turns are not detected");
+                } else {
+                    SLEEP_Utils::gpsWakeUp();
+                }
             }},
             {"Fixed, every",    String(Config.nonSmartBeaconRate) + " min", []() { configNumber("Fixed beacon", "Minutes", &Config.nonSmartBeaconRate, 5, 999); }},
             {"If not moving",   String(Config.standingUpdateTime) + " min", []() { configNumber("If not moving", "Minutes", &Config.standingUpdateTime, 15, 999); }},
@@ -1213,6 +1227,12 @@ namespace EPAPER_UI {
 
     // ------------------------------------------------------------ heard stations
 
+    String courseLabel(const HeardStation& station) {       // "294  WNW"
+        String label = courseTo(station);
+        label.replace(" ", "  ");
+        return label;
+    }
+
     void drawStations() {
         header("Heard Stations", true, stationsBackScreen);
         if (heardStations.empty()) {
@@ -1229,7 +1249,7 @@ namespace EPAPER_UI {
             text(station.packet.sender, MARGIN, y + 11, FONT_BOLD);
             text(heardAgo(station), SCREEN_W - MARGIN, y + 11, FONT_TEXT, lgfx::textdatum_t::middle_right);
             text(distanceTo(station), MARGIN, y + 31, FONT_TEXT);
-            text(courseTo(station), SCREEN_W / 2, y + 31, FONT_TEXT);
+            text(courseLabel(station), SCREEN_W / 2, y + 31, FONT_TEXT);
             canvas.drawFastHLine(MARGIN, y + MESSAGE_ROW_H - 1, SCREEN_W - 2 * MARGIN, BLACK_);
             const String callsign = station.packet.sender;      // the order changes with each packet
             addButton(0, y, SCREEN_W, MESSAGE_ROW_H, [callsign]() {
@@ -1265,9 +1285,9 @@ namespace EPAPER_UI {
         infoRow(y, "Heard", ago == "now" ? ago : ago + " ago");
         drawStationSymbol(y += INFO_ROW_H, station);
         infoRow(y += INFO_ROW_H, "Distance", distanceTo(station));
-        infoRow(y += INFO_ROW_H, "Course to it", courseTo(station));
+        infoRow(y += INFO_ROW_H, "Course to it", courseLabel(station));
         infoRow(y += INFO_ROW_H, "Pos", station.hasPosition ? String(station.latitude, 4) + "  " + String(station.longitude, 4) : String("---"));
-        infoRow(y += INFO_ROW_H, "Moving", station.speed > 0 ? String(station.speed) + " km/h  " + String(station.course) + " " + TinyGPSPlus::cardinal(station.course) : String("---"));
+        infoRow(y += INFO_ROW_H, "Moving", station.speed > 0 ? String(station.speed) + " km/h  " + String(station.course) + "  " + TinyGPSPlus::cardinal(station.course) : String("---"));
         infoRow(y += INFO_ROW_H, "Altitude", station.altitude != 0 ? String(station.altitude) + " m" : String("---"));
         infoRow(y += INFO_ROW_H, "Signal", String(station.packet.rssi) + " dBm  " + String(station.packet.snr, 1) + " dB");
         infoRow(y += INFO_ROW_H, "Path", station.packet.path == "" ? String("Direct") : station.packet.path);
@@ -1348,8 +1368,9 @@ namespace EPAPER_UI {
 
     bool positionReady() {
         if (!callsignReady()) return false;
-        if (!disableGPS && gps.location.isValid()) return true;
-        toast(disableGPS ? "GPS is off: no position to send" : "No GPS position yet");
+        if (!disableGPS && gps.location.isValid() && gps.location.age() < GPS_MAX_AGE) return true;
+        toast(disableGPS ? "GPS is off: no position to send" : gpsIsActive ? "No GPS position yet" : "GPS was sleeping: try again when it has a position");
+        SLEEP_Utils::gpsWakeUp();
         return false;
     }
 
@@ -1784,7 +1805,7 @@ namespace EPAPER_UI {
         if (screen != SCREEN_LAUNCHER && screen != SCREEN_APRS) return "";
         String data = Utils::createTimeString(now()).substring(0, 5) + String(batteryLevel()) + currentBeacon->callsign + String(MSG_Utils::getNumAPRSMessages());
         if (screen == SCREEN_APRS) {
-            data += String(winlinkStatus) + "," + MSG_Utils::getLastHeardTracker() + "," + String((millis() - lastTxTime) / 60000) + "," + String(lastTxTime != 0) + String(gps.satellites.value());
+            data += String(gpsIsActive) + String(winlinkStatus) + "," + MSG_Utils::getLastHeardTracker() + "," + String((millis() - lastTxTime) / 60000) + "," + String(lastTxTime != 0) + String(gps.satellites.value());
             if (gps.location.isValid()) {
                 data += "," + String(gps.location.lat(), 4) + String(gps.location.lng(), 4);
                 data += String(gps.speed.kmph(), 0) + "," + String(gps.altitude.meters() / 10, 0);
@@ -2049,7 +2070,18 @@ namespace EPAPER_UI {
             return;
         }
 
-        const uint32_t interval = gpsIntervals[gpsIntervalIndex] * 1000;
+        if (!disableGPS && !gpsIsActive) {      // Eco Mode: nothing to read until the main loop turns it on again
+            int32_t ecoTime = SLEEP_Utils::gpsWakeUpIn() + 20;
+            if (smartBeaconActive) ecoTime = min(ecoTime, (int32_t)(lastTxTime + Config.standingUpdateTime * 60 * 1000 - millis()) + 20);
+            if (MSG_Utils::hasAcksPending()) ecoTime = min(ecoTime, (int32_t)10000);
+            gpsWindowOpen   = false;
+            nextGpsRead     = millis() + max(ecoTime, (int32_t)0) + 1000;
+            if (ecoTime >= 20 && TDeckPro_Board::lightSleep(ecoTime)) wake();
+            return;
+        }
+
+        uint32_t interval = gpsIntervals[gpsIntervalIndex] * 1000;
+        if (currentBeacon->gpsEcoMode) interval = min(interval, (uint32_t)GPS_ECO_INTERVAL);
         if (!disableGPS && !gpsWindowOpen && (int32_t)(millis() - nextGpsRead) >= 0) {
             gpsWindowOpen   = true;
             gpsWindowStart  = millis();

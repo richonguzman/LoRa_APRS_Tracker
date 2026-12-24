@@ -50,6 +50,7 @@
     #define GPS_RX              43
     #define GPS_TX              44
     #define GPS_BAUDRATE        38400
+    #define HAS_GPS_CTRL                    // GPS Eco Mode: it has its own power rail (BOARD_GPS_EN)
 
     //  Power rails
     #define BOARD_LORA_EN       46
