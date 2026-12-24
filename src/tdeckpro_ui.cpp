@@ -51,6 +51,7 @@
 #define SCREEN_H            320
 #define HEADER_H            28
 #define MARGIN              8
+#define TITLE_LINE_H        3           // lines of the boot and sleep screens
 #define ROW_H               36
 #define ROWS_PER_PAGE       8
 #define MESSAGE_ROW_H       42
@@ -442,11 +443,12 @@ namespace EPAPER_UI {
         canvas.fillScreen(WHITE_);
         centered("LoRa APRS", 62, &fonts::FreeSansBold18pt7b);
         centered("Tracker", 98, &fonts::FreeSansBold18pt7b);
-        canvas.drawFastHLine(60, 126, SCREEN_W - 120, BLACK_);
+        canvas.fillRect(0, 121, SCREEN_W, TITLE_LINE_H, BLACK_);        // same distances as in the sleep screen
+        canvas.fillRect(0, 170, SCREEN_W, TITLE_LINE_H, BLACK_);
         if (APRSPacketLib::checkNocall(callsign)) {
-            centered("NO CALLSIGN", 164, &fonts::FreeSansBold12pt7b);
+            centered("NO CALLSIGN", 149, &fonts::FreeSansBold12pt7b);
         } else {
-            centered(callsign, 164, &fonts::FreeSansBold18pt7b);
+            centered(callsign, 150, &fonts::FreeSansBold18pt7b);
         }
         centered("by CE2RXU", 270, &fonts::FreeSansBold9pt7b);
         centered("v" + versionNumber + "  " + version, 296, &fonts::FreeSans9pt7b);
@@ -1902,29 +1904,28 @@ namespace EPAPER_UI {
         canvas.fillScreen(WHITE_);
         centered("LoRa APRS", 34, FONT_HUGE);
         centered("Tracker", 68, FONT_HUGE);
-        canvas.drawFastHLine(60, 92, SCREEN_W - 120, BLACK_);
+        canvas.fillRect(0, 91, SCREEN_W, TITLE_LINE_H, BLACK_);
         if (callsignMissing()) {
-            centered("NO CALLSIGN", 120, FONT_BIG);
+            centered("NO CALLSIGN", 119, FONT_BIG);
         } else {
             centered(currentBeacon->callsign, 120, FONT_HUGE);
         }
-        centered("Sleeping, LoRa listening", 150, FONT_TEXT);
+        canvas.fillRect(0, 140, SCREEN_W, TITLE_LINE_H, BLACK_);
         if (lastArrivalIsMail && loadedWLNKMails.size() > 0) {
-            canvas.drawFastHLine(MARGIN, 168, SCREEN_W - 2 * MARGIN, BLACK_);
-            text("Winlink mail", MARGIN, 184, FONT_BOLD);
-            text(String(MSG_Utils::getNumWLNKMails()) + " saved", SCREEN_W - MARGIN, 184, FONT_TEXT, lgfx::textdatum_t::middle_right);
-            wrappedText(loadedWLNKMails.back(), MARGIN, 208, SCREEN_W - 2 * MARGIN, 20, 4, FONT_TEXT);
+            text("Winlink mail", MARGIN, 160, FONT_BOLD);
+            text(String(MSG_Utils::getNumWLNKMails()) + " saved", SCREEN_W - MARGIN, 160, FONT_TEXT, lgfx::textdatum_t::middle_right);
+            wrappedText(loadedWLNKMails.back(), MARGIN, 184, SCREEN_W - 2 * MARGIN, 20, 4, FONT_TEXT);
         } else if (messages > 0 && loadedAPRSMessages.size() > 0) {
             const String& message   = loadedAPRSMessages.back();
             const int comma         = message.indexOf(",");
             String body             = message.substring(comma + 1);
             body.trim();
-            canvas.drawFastHLine(MARGIN, 168, SCREEN_W - 2 * MARGIN, BLACK_);
-            text(message.substring(0, comma), MARGIN, 184, FONT_BOLD);
-            text(String(messages) + " saved", SCREEN_W - MARGIN, 184, FONT_TEXT, lgfx::textdatum_t::middle_right);
-            wrappedText(body, MARGIN, 208, SCREEN_W - 2 * MARGIN, 20, 4, FONT_TEXT);
+            text(message.substring(0, comma), MARGIN, 160, FONT_BOLD);
+            text(String(messages) + " saved", SCREEN_W - MARGIN, 160, FONT_TEXT, lgfx::textdatum_t::middle_right);
+            wrappedText(body, MARGIN, 184, SCREEN_W - 2 * MARGIN, 20, 4, FONT_TEXT);
         }
-        centered("Press any key or touch", 306, FONT_TEXT);
+        centered("(Sleeping, LoRa listening)", 284, FONT_TEXT);
+        centered("Press a key or touch to wake", 306, FONT_TEXT);
         present(true);
     }
 

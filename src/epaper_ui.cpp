@@ -48,6 +48,7 @@
 #define HEADER_H            44
 #define HEADER_TEXT_Y       25          // center of the banner texts, a bit below the middle
 #define MARGIN              20
+#define TITLE_LINE_H        5           // lines of the boot and sleep screens
 #define KEYBOARD_Y          570
 #define KEY_H               78
 #define MESSAGES_PER_PAGE   7
@@ -1990,11 +1991,13 @@ namespace EPAPER_UI {
 
     void drawStationTitle() {               // same place and fonts in the boot and sleep screens
         text("LoRa APRS Tracker", SCREEN_W / 2, 150, &fonts::FreeSansBold18pt7b, lgfx::textdatum_t::middle_center);
+        epd.fillRect(0, 190, SCREEN_W, TITLE_LINE_H, BLACK_);
+        epd.fillRect(0, 299, SCREEN_W, TITLE_LINE_H, BLACK_);
         if (callsignMissing()) {
-            text("NO CALLSIGN", SCREEN_W / 2, 240, &fonts::FreeSansBold24pt7b, lgfx::textdatum_t::middle_center);
+            text("NO CALLSIGN", SCREEN_W / 2, 252, &fonts::FreeSansBold24pt7b, lgfx::textdatum_t::middle_center);
         } else {
             epd.setTextSize(1.5);
-            text(currentBeacon->callsign, SCREEN_W / 2, 240, &fonts::FreeSansBold24pt7b, lgfx::textdatum_t::middle_center);
+            text(currentBeacon->callsign, SCREEN_W / 2, 255, &fonts::FreeSansBold24pt7b, lgfx::textdatum_t::middle_center);
             epd.setTextSize(1);
         }
     }
@@ -2003,17 +2006,17 @@ namespace EPAPER_UI {
         beginDraw(epd_mode_t::epd_quality);
         epd.fillScreen(WHITE_);
         drawStationTitle();
-        text("Sleeping - LoRa is listening", SCREEN_W / 2, 320, &fonts::FreeSans12pt7b, lgfx::textdatum_t::middle_center);
+        text("(Sleeping, LoRa listening)", SCREEN_W / 2, 845, &fonts::FreeSans12pt7b, lgfx::textdatum_t::middle_center);
         int messages = MSG_Utils::getNumAPRSMessages();
         if (lastArrivalIsMail && loadedWLNKMails.size() > 0) {
-            text("Last Winlink mail (" + String(MSG_Utils::getNumWLNKMails()) + " saved)", MARGIN, 440, &fonts::FreeSans12pt7b);
-            wrappedText(loadedWLNKMails.back(), MARGIN, 480, SCREEN_W - 2 * MARGIN, 46, 6, &fonts::FreeSans18pt7b);
+            text("Last Winlink mail (" + String(MSG_Utils::getNumWLNKMails()) + " saved)", MARGIN, 360, &fonts::FreeSans12pt7b);
+            wrappedText(loadedWLNKMails.back(), MARGIN, 400, SCREEN_W - 2 * MARGIN, 46, 6, &fonts::FreeSans18pt7b);
         } else if (messages > 0 && loadedAPRSMessages.size() > 0) {
             const String& message = loadedAPRSMessages.back();
             int comma = message.indexOf(",");
-            text("Last message (" + String(messages) + " saved)", MARGIN, 440, &fonts::FreeSans12pt7b);
-            text(message.substring(0, comma), MARGIN, 490, &fonts::FreeSansBold18pt7b);
-            wrappedText(message.substring(comma + 1), MARGIN, 525, SCREEN_W - 2 * MARGIN, 46, 5, &fonts::FreeSans18pt7b);
+            text("Last message (" + String(messages) + " saved)", MARGIN, 360, &fonts::FreeSans12pt7b);
+            text(message.substring(0, comma), MARGIN, 410, &fonts::FreeSansBold18pt7b);
+            wrappedText(message.substring(comma + 1), MARGIN, 445, SCREEN_W - 2 * MARGIN, 46, 5, &fonts::FreeSans18pt7b);
         }
         text("Touch the screen or press a button", SCREEN_W / 2, 890, &fonts::FreeSans12pt7b, lgfx::textdatum_t::middle_center);
         present();

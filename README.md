@@ -54,6 +54,8 @@ ____________________________________________________
 ## Timeline (Versions):
 
 - 2026-12-24 LilyGo T5S3 E-Paper Pro and T-Deck Pro (433 MHz) boards added: e-paper touch screen with new menus, all the configuration on the screen, and sleep while LoRa keeps listening.
+- 2026-12-24 New SmartBeacon values: fewer beacons in turns and straight lines, so you will see fewer points on the map. Sailboat and Motorboat profiles added. Thanks OE5REO.
+- 2026-12-24 Fixes: 62.5 kHz bandwidth on SX127x boards, no Tx with NOCALL/N0CALL callsigns, quotes in the Web UI texts, restart loop when the configuration could not be saved, saved profile or frequency out of range, and a new message arriving while reading the saved ones. Thanks arizonajon1 and vash909.
 - 2026-11-26 T-Beam BPF (2m band, 144-148 MHz) board added. GPS NMEA sentences can be sent to the phone over Bluetooth. SmartBeacon heading fix near North, Battery comment format and Callsign spaces fix.
 - 2026-10-01 Hydra DIY board (ESP32 + GPS + 1W E22-400M30S) added. T-Beam V1.x (AXP192) with SX1262 added. Heltec Wireless Stick Lite V3 as TNC (no display) added.
 - 2026-09-30 CAD (Channel Activity Detection) added, GPS baud rate auto-detection, new Web UI, T-Beam 1W fan control and PA update, RPC Electronics MicroTracker added.

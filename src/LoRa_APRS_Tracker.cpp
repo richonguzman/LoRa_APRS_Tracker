@@ -73,7 +73,7 @@ ____________________________________________________________________*/
 #endif
 
 
-String      versionDate             = "2026-12-23";
+String      versionDate             = "2026-12-24";
 String      versionNumber           = "4.0.3";
 Configuration                       Config;
 HardwareSerial                      gpsSerial(1);
