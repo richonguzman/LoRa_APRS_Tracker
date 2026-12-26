@@ -49,6 +49,7 @@
 #define HEADER_TEXT_Y       25          // center of the banner texts, a bit below the middle
 #define MARGIN              20
 #define TITLE_LINE_H        5           // lines of the boot and sleep screens
+#define BUTTON_BORDER       4
 #define LAUNCHER_BORDER     5           // boxes of the launcher
 #define LIVE_DRAWS_MAX      60          // updates of the live data before a full clean
 #define SLEEP_CLEAN_TIME    (24 * 60 * 60 * 1000UL)     // the sleeping screen can stay for days
@@ -369,13 +370,11 @@ namespace EPAPER_UI {
         epd.fillRoundRect(x + border, y + border, w - 2 * border, h - 2 * border, radius - border, WHITE_);
     }
 
-    void drawBox(int x, int y, int w, int h, const String& label, bool filled, const lgfx::IFont* font) {
+    void drawBox(int x, int y, int w, int h, const String& label, bool filled, const lgfx::IFont* font, int border = BUTTON_BORDER) {
         if (filled) {
             epd.fillRoundRect(x, y, w, h, 12, BLACK_);
         } else {
-            epd.fillRoundRect(x, y, w, h, 12, WHITE_);
-            epd.drawRoundRect(x, y, w, h, 12, BLACK_);
-            epd.drawRoundRect(x + 1, y + 1, w - 2, h - 2, 11, BLACK_);
+            drawFrame(x, y, w, h, 12, border);
         }
         text(label, x + w / 2, y + h / 2, font, lgfx::textdatum_t::middle_center, filled ? WHITE_ : BLACK_);
     }
@@ -847,7 +846,7 @@ namespace EPAPER_UI {
     }
 
     void key(int x, int y, int w, const String& label, std::function<void()> action, bool filled = false) {
-        drawBox(x + 3, y + 4, w - 6, KEY_H - 8, label, filled, label.length() > 1 ? &fonts::FreeSansBold12pt7b : &fonts::FreeSansBold18pt7b);
+        drawBox(x + 3, y + 4, w - 6, KEY_H - 8, label, filled, label.length() > 1 ? &fonts::FreeSansBold12pt7b : &fonts::FreeSansBold18pt7b, 2);       // the keys are small and many
         addButton(x, y, w, KEY_H, action);
     }
 

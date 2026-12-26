@@ -53,6 +53,8 @@
 #define HEADER_H            28
 #define MARGIN              8
 #define TITLE_LINE_H        3           // lines of the boot and sleep screens
+#define BUTTON_BORDER       2
+#define TILE_BORDER         3           // boxes of the launcher
 #define ROW_H               36
 #define ROWS_PER_PAGE       8
 #define MESSAGE_ROW_H       42
@@ -315,11 +317,16 @@ namespace EPAPER_UI {
         buttons.push_back({(int16_t)x, (int16_t)y, (int16_t)w, (int16_t)h, action});
     }
 
+    void drawFrame(int x, int y, int w, int h, int radius, int border) {        // white box with a solid border
+        canvas.fillRoundRect(x, y, w, h, radius, BLACK_);
+        canvas.fillRoundRect(x + border, y + border, w - 2 * border, h - 2 * border, radius - border, WHITE_);
+    }
+
     void button(int x, int y, int w, int h, const String& label, std::function<void()> action, bool filled = false) {
         if (filled) {
             canvas.fillRoundRect(x, y, w, h, 6, BLACK_);
         } else {
-            canvas.drawRoundRect(x, y, w, h, 6, BLACK_);
+            drawFrame(x, y, w, h, 6, BUTTON_BORDER);
         }
         text(label, x + w / 2, y + h / 2, FONT_BOLD, lgfx::textdatum_t::middle_center, filled ? WHITE_ : BLACK_);
         addButton(x, y, w, h, action);
@@ -523,7 +530,7 @@ namespace EPAPER_UI {
         const int h     = 80;
         const int x     = MARGIN + column * (w + 8);
         const int y     = 132 + line * (h + 8);
-        for (int i = 0; i < 2; i++) canvas.drawRoundRect(x + i, y + i, w - 2 * i, h - 2 * i, 10 - i, BLACK_);
+        drawFrame(x, y, w, h, 10, TILE_BORDER);
         text(title, x + w / 2, y + 21, FONT_TEXT, lgfx::textdatum_t::middle_center);
         text(subtitle, x + w / 2, y + 41, FONT_TEXT, lgfx::textdatum_t::middle_center);
         text(extra, x + w / 2, y + 63, FONT_TEXT, lgfx::textdatum_t::middle_center);
@@ -546,9 +553,9 @@ namespace EPAPER_UI {
         }
         button(MARGIN, 100, SCREEN_W - 2 * MARGIN, 26, "Board Settings", []() { go(SCREEN_SETTINGS); });
         const int messages = MSG_Utils::getNumAPRSMessages();
-        tile(0, 0, "LoRa APRS", "Tracker", messages == 0 ? String("") : String(messages) + (messages == 1 ? " message" : " messages"), SCREEN_APRS);
-        tile(1, 0, "App 2", "soon", "", SCREEN_APP2);
-        tile(0, 1, "App 3", "soon", "", SCREEN_APP3);
+        tile(0, 0, "LoRa APRS", "Tracker", messages == 0 ? String("") : String(messages) + (messages == 1 ? " msg" : " msgs"), SCREEN_APRS);
+        tile(1, 0, "MAPs?", "soon", "", SCREEN_APP2);
+        tile(0, 1, "E-Pub", "Reader", "soon", SCREEN_APP3);
         tile(1, 1, "App 4", "soon", "", SCREEN_APP4);
         centered("v" + versionNumber + "  " + versionDate, 310, FONT_TEXT);
     }
@@ -1006,7 +1013,7 @@ namespace EPAPER_UI {
             if (inUse) {
                 canvas.fillRoundRect(MARGIN, y, SCREEN_W - 2 * MARGIN, rowH - 6, 6, BLACK_);
             } else {
-                canvas.drawRoundRect(MARGIN, y, SCREEN_W - 2 * MARGIN, rowH - 6, 6, BLACK_);
+                drawFrame(MARGIN, y, SCREEN_W - 2 * MARGIN, rowH - 6, 6, BUTTON_BORDER);
             }
             text("F" + String(i + 1) + "  " + String(type.frequency / 1000000.0, 3) + " MHz", MARGIN + 10, y + rowH / 2 - 14, FONT_BIG, lgfx::textdatum_t::middle_left, color);
             text("SF" + String(type.spreadingFactor) + "  4:" + String(type.codingRate4) + "  " + bandwidthLabel(type.signalBandwidth) + (blocked ? "  no Tx" : ""), MARGIN + 10, y + rowH / 2 + 10, FONT_TEXT, lgfx::textdatum_t::middle_left, color);
@@ -1837,8 +1844,8 @@ namespace EPAPER_UI {
             case SCREEN_LAUNCHER:       drawLauncher(); break;
             case SCREEN_SETTINGS:       drawSettings(); break;
             case SCREEN_TEST:           drawTest(); break;
-            case SCREEN_APP2:           drawPlaceholder("App 2"); break;
-            case SCREEN_APP3:           drawPlaceholder("App 3"); break;
+            case SCREEN_APP2:           drawPlaceholder("MAPs?"); break;
+            case SCREEN_APP3:           drawPlaceholder("E-Pub Reader"); break;
             case SCREEN_APP4:           drawPlaceholder("App 4"); break;
             case SCREEN_APRS:           drawAprs(); break;
             case SCREEN_APRS_MENU:      drawAprsMenu(); break;
