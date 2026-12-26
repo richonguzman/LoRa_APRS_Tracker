@@ -303,7 +303,7 @@ namespace MSG_Utils {
         String newPacket = APRSPacketLib::generateMessagePacket(currentBeacon->callsign, "APLRT1", Config.path, station, textMessage);
         if (textMessage.indexOf("ack") == 0 && station != "WLNK-1") {  // don't show Winlink ACK
             displayShow("<<ACK Tx>>", "", "", 500);
-        } else if (station.indexOf("CE2RXU-15") == 0 && textMessage.indexOf("wrl") == 0) {
+        } else if (station.indexOf("APRSINFO") == 0 && textMessage.indexOf("wrl") == 0) {
             displayShow("<WEATHER>","", "--- Sending Query ---",  1000);
             wxRequestTime = millis();
             wxRequestStatus = true;
@@ -512,7 +512,7 @@ namespace MSG_Utils {
                             MSG_Utils::addToOutputBuffer(0, lastReceivedPacket.sender, "pong, 73!");
                         }
 
-                        if (lastReceivedPacket.sender == "CE2RXU-15" && lastReceivedPacket.payload.indexOf("WX") == 0) {    // WX = WeatherReport
+                        if (lastReceivedPacket.sender == "APRSINFO" && lastReceivedPacket.payload.indexOf("WX") == 0) {    // WX = WeatherReport
                             Serial.println("Weather Report Received");
                             const String& wxCleaning     = lastReceivedPacket.payload.substring(lastReceivedPacket.payload.indexOf("WX ") + 3);
                             const String& place          = wxCleaning.substring(0,wxCleaning.indexOf(","));

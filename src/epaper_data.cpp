@@ -40,7 +40,7 @@ std::vector<HeardStation> heardStations;
 uint32_t        heardCounter        = 0;
 
 Report reports[REPORT_COUNT] = {
-    {"Weather",                 "CE2RXU-15",    "wrl",          false, 0, 0, {}},
+    {"Weather",                 "APRSINFO",     "wrl",          false, 0, 0, {}},
     {"Nearest hospital",        "9M2PJU-4",     "hospital",     false, 0, 0, {}},
     {"Nearest police",          "9M2PJU-4",     "police",       false, 0, 0, {}},
     {"Nearest fire station",    "9M2PJU-4",     "fire_station", false, 0, 0, {}}
