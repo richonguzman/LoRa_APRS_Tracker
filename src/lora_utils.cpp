@@ -195,7 +195,7 @@ namespace LoRa_Utils {
             #endif
         } else {
             logger.log(logging::LoggerLevel::LOGGER_LEVEL_ERROR, "LoRa", "Starting LoRa failed! State: %d", state);
-            #ifdef HAS_EPAPER
+            #if defined(HAS_EPAPER) || defined(HAS_SMALL_EPAPER)
                 displayShow("ERROR", "LoRa module not found", "State: " + String(state), 0);
             #endif
             while (true);

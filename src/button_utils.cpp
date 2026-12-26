@@ -23,6 +23,9 @@
 #include "button_utils.h"
 #include "power_utils.h"
 #include "display.h"
+#ifdef THINKNODE_M5
+#include "thinknode_m5_board.h"
+#endif
 
 #ifdef BUTTON_PIN
 
@@ -39,6 +42,23 @@
             OneButton userButton2 = OneButton(BUTTON2_PIN, true, true);
             OneButton userButton3 = OneButton(BUTTON3_PIN, true, true);
             OneButton userButton4 = OneButton(BUTTON4_PIN, true, true);
+        #endif
+
+        #ifdef THINKNODE_M5
+            OneButton userButton2 = OneButton(BUTTON2_PIN, true, true);
+
+            void singlePress2() {       // main screen: light, menus: up
+                menuTime = millis();
+                if (menuDisplay == 0) {
+                    ThinkNodeM5_Board::toggleBacklight();
+                } else {
+                    KEYBOARD_Utils::upArrow();
+                }
+            }
+
+            void longPress2() {
+                ThinkNodeM5_Board::toggleBacklight();
+            }
         #endif
 
         void singlePress1() {
@@ -90,6 +110,9 @@
                     userButton3.tick();
                     userButton4.tick();
                 #endif
+                #ifdef THINKNODE_M5
+                    userButton2.tick();
+                #endif
             }
         }
 
@@ -103,6 +126,10 @@
                     userButton2.attachClick(singlePress2);
                     userButton3.attachClick(singlePress3);
                     userButton4.attachClick(singlePress4);
+                #endif
+                #ifdef THINKNODE_M5
+                    userButton2.attachClick(singlePress2);
+                    userButton2.attachLongPressStart(longPress2);
                 #endif
             }
         }

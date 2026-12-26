@@ -70,7 +70,7 @@ namespace BATTERY_Utils {
             return BQ_Power::batteryVoltage();
         #else
             #ifdef BATTERY_PIN
-                #if defined(TTGO_T_BEAM_1W)     // calibrated ADC reading: raw analogRead() is too inaccurate at this divider ratio
+                #if defined(TTGO_T_BEAM_1W) || defined(THINKNODE_M5)     // calibrated ADC reading: raw analogRead() is too inaccurate at this divider ratio
                     uint32_t milliVoltsSum = 0;
                     analogReadMilliVolts(BATTERY_PIN);  // Dummy Read
                     delay(1);
@@ -78,7 +78,11 @@ namespace BATTERY_Utils {
                         milliVoltsSum += analogReadMilliVolts(BATTERY_PIN);
                         delay(3);
                     }
-                    return (milliVoltsSum / averageReadings) / 1000.0 * 3.0;   // 300k + 150k divider (150k on the low side)
+                    #ifdef THINKNODE_M5
+                        return (milliVoltsSum / averageReadings) / 1000.0 * 2.0;   // half of the battery voltage
+                    #else
+                        return (milliVoltsSum / averageReadings) / 1000.0 * 3.0;   // 300k + 150k divider (150k on the low side)
+                    #endif
                 #else
                     int sampleSum = 0;
                     analogRead(BATTERY_PIN);    // Dummy Read
@@ -109,7 +113,7 @@ namespace BATTERY_Utils {
                         double inputDivider = (1.0 / (470.0 + 680.0)) * 680.0;  // The voltage divider is a 470k + 680k resistor in series, 680k on the low side.
                         return (voltage / inputDivider) + 0.285; // Yes, this offset is excessive, but the ADC on the ESP32 is quite inaccurate and noisy. Adjust to own measurements.
                     #endif
-                #endif  // TTGO_T_BEAM_1W
+                #endif  // TTGO_T_BEAM_1W || THINKNODE_M5
             #else
                 return 0.0;
             #endif

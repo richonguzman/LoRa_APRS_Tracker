@@ -32,6 +32,9 @@
 #include "bq_power.h"
 #include "epaper_ui.h"
 #endif
+#ifdef THINKNODE_M5
+#include "thinknode_m5_board.h"
+#endif
 
 
 #if !defined(TTGO_T_Beam_S3_SUPREME_V3) && !defined(HELTEC_WIRELESS_TRACKER) && !defined(TTGO_T_BEAM_BPF)
@@ -367,6 +370,15 @@ namespace POWER_Utils {
             Config.notification.buzzerActive    = false;
             Config.ptt.active                   = false;
         #endif
+        #ifdef THINKNODE_M5
+            // default pins of leds and PTT belong to the GPS, I2C, LoRa and second button of this board
+            Config.notification.ledTx           = false;
+            Config.notification.ledMessage      = false;
+            Config.notification.ledFlashlight   = false;
+            Config.ptt.active                   = false;
+            Config.notification.buzzerPinTone   = BUZZER_PIN;
+            Config.notification.buzzerPinVcc    = BUZZER_PIN;   // its buzzer has no power pin
+        #endif
 
         #ifdef HAS_NO_GPS
             disableGPS = true;
@@ -467,6 +479,9 @@ namespace POWER_Utils {
         #ifdef HAS_EPAPER
             EPAPER_Board::begin();
         #endif
+        #ifdef THINKNODE_M5
+            ThinkNodeM5_Board::begin();
+        #endif
     }
 
     void lowerCpuFrequency() {
@@ -512,6 +527,8 @@ namespace POWER_Utils {
                 EPAPER_UI::showPoweredOff(usbConnected ? "BOOT" : "PWR");
             #elif defined(HAS_EPAPER)
                 EPAPER_UI::showPoweredOff("BOOT");
+            #elif defined(THINKNODE_M5)
+                displayShow("POWER OFF", "To turn it on press", "the lower side button");
             #endif
 
             LoRa_Utils::sleepRadio();
@@ -532,6 +549,9 @@ namespace POWER_Utils {
             delay(500);
             #ifdef HAS_EPAPER
                 EPAPER_Board::prepareDeepSleep();
+            #endif
+            #ifdef THINKNODE_M5
+                ThinkNodeM5_Board::prepareDeepSleep();
             #endif
             esp_deep_sleep_start();
         #endif
