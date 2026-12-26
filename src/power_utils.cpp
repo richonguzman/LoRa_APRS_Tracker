@@ -29,6 +29,7 @@
 #include "logger.h"
 #ifdef HAS_EPAPER
 #include "epaper_board.h"
+#include "bq_power.h"
 #include "epaper_ui.h"
 #endif
 
@@ -506,15 +507,26 @@ namespace POWER_Utils {
                 digitalWrite(FAN_CTRL_PIN, LOW);
             #endif
 
-            #ifdef HAS_EPAPER
-                EPAPER_UI::showPoweredOff();
+            #if defined(T5S3_EPAPER)
+                const bool usbConnected = T5S3_Board::usbConnected();
+                EPAPER_UI::showPoweredOff(usbConnected ? "BOOT" : "PWR");
+            #elif defined(HAS_EPAPER)
+                EPAPER_UI::showPoweredOff("BOOT");
             #endif
 
             LoRa_Utils::sleepRadio();
             displayToggle(false);       // boards without PMU: screen would keep the last frame (e.g. "<<< TX >>>") during deep sleep
 
-            long DEEP_SLEEP_TIME_SEC = 1296000; // 15 days
-            esp_sleep_enable_timer_wakeup(1000000ULL * DEEP_SLEEP_TIME_SEC);
+            #ifdef T5S3_EPAPER                  // no timer here: it must stay off until a button or USB
+                if (!usbConnected) {
+                    BQ_Power::batteryOff();
+                    logger.log(logging::LoggerLevel::LOGGER_LEVEL_ERROR, "Main", "Battery not disconnected: deep sleep");
+                    EPAPER_UI::showPoweredOff("BOOT");
+                }
+            #else
+                long DEEP_SLEEP_TIME_SEC = 1296000; // 15 days
+                esp_sleep_enable_timer_wakeup(1000000ULL * DEEP_SLEEP_TIME_SEC);
+            #endif
             delay(500);
             #ifdef HAS_EPAPER
                 EPAPER_Board::prepareDeepSleep();

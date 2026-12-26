@@ -2125,9 +2125,9 @@ namespace EPAPER_UI {
         return TDeckPro_Input::readKey(key);
     }
 
-    void showPoweredOff() {
+    void showPoweredOff(const char* button) {
         const String line1 = "Powered off";
-        const String line2 = "Press BOOT to start";
+        const String line2 = "Press " + String(button) + " to start";
         const String* const lines[] = {&line1, &line2};
         partialRefreshes = FULL_REFRESH_EVERY;
         screen = SCREEN_LAUNCHER;

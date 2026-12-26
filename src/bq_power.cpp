@@ -84,6 +84,13 @@ namespace BQ_Power {
         return (status & 0xE4) != 0;                // VBUS_STAT | PG_STAT
     }
 
+    void batteryOff() {
+        // REG09: BATFET_DIS (bit 5) without delay (bit 3). Only the PWR button (QON pin) or USB connect it again
+        updateReg8(BQ25896_ADDR, 0x09, 0x28, 0x20);
+        delay(1000);
+        updateReg8(BQ25896_ADDR, 0x09, 0x20, 0x00);     // still on, there is USB: if not undone the board would turn off without it
+    }
+
 }
 
 #endif

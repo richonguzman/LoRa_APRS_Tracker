@@ -34,6 +34,7 @@ namespace BQ_Power {
     float   batteryVoltage();
     int     batteryCurrent();       // mA, negative while discharging
     bool    usbConnected();
+    void    batteryOff();           // the charger disconnects the battery: nothing has power. It only returns if it failed
 
 }
 

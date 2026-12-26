@@ -55,6 +55,7 @@
 #define APRS_MSG_MAX        67
 #define RTC_SYNC_TIME       (24 * 60 * 60 * 1000UL)
 #define TOAST_TIME          3000
+#define SIDE_HOLD_TIME      3000        // side button held: power off
 #define GPS_WINDOW_MAX      1500        // max time awake waiting for a fresh GPS position
 
 #define BLACK_              0x000000u
@@ -250,6 +251,8 @@ uint32_t        lastInputPoll       = 0;
 uint32_t        lastActivity        = 0;
 bool            buttonsHeld         = true;     // buttons must be released before they are read again
 bool            homeHeld            = false;
+uint32_t        sideHeldSince       = 0;        // 0 = not pressed
+bool            sideHoldDone        = false;
 
 String          toastText           = "";
 uint32_t        toastTime           = 0;
@@ -529,6 +532,12 @@ namespace EPAPER_UI {
         go(SCREEN_CONFIRM);
     }
 
+    void askPowerOff() {
+        askConfirm("Power off", T5S3_Board::usbConnected() ?
+            "LoRa and GPS stop too. With USB connected the board only sleeps: press BOOT to start again." :
+            "The battery is disconnected. To start again press PWR for 1 second or connect USB.", []() { POWER_Utils::shutdown(); });
+    }
+
     void drawSettings() {
         const int rowH  = 68;
         int y           = HEADER_H + 8;
@@ -566,9 +575,7 @@ namespace EPAPER_UI {
         button(MARGIN, 860, 240, 76, "Restart", []() {
             askConfirm("Restart", "Restart the tracker?", []() { restart("See you soon"); });
         });
-        button(SCREEN_W - MARGIN - 240, 860, 240, 76, "Power off", []() {
-            askConfirm("Power off", "LoRa and GPS stop too. Press BOOT to start again.", []() { POWER_Utils::shutdown(); });
-        }, true);
+        button(SCREEN_W - MARGIN - 240, 860, 240, 76, "Power off", askPowerOff, true);
     }
 
     void drawAprsLive() {
@@ -1967,10 +1974,19 @@ namespace EPAPER_UI {
         return true;
     }
 
-    // 0 = nothing, 1 = BOOT (sleep / wake up), 2 = side button (home)
+    // 0 = nothing, 1 = BOOT (sleep / wake up), 2 = side button (home), 3 = side button held (power off)
     uint8_t newButton() {
         bool boot   = T5S3_Board::bootButtonPressed();
         bool side   = T5S3_Board::sideButtonPressed();
+        if (!side) {
+            sideHeldSince   = 0;
+            sideHoldDone    = false;
+        } else if (sideHeldSince == 0) {
+            sideHeldSince   = max(1UL, millis());
+        } else if (!sideHoldDone && millis() - sideHeldSince > SIDE_HOLD_TIME) {
+            sideHoldDone    = true;
+            return 3;
+        }
         if (!boot && !side) {
             buttonsHeld = false;
             return 0;
@@ -2140,9 +2156,9 @@ namespace EPAPER_UI {
         present();
     }
 
-    void showPoweredOff() {
+    void showPoweredOff(const char* button) {
         const String line1 = "Powered off";
-        const String line2 = "Press BOOT to start";
+        const String line2 = "Press " + String(button) + " to start";
         const String* const lines[] = {&line1, &line2};
         bootMessage("LoRa Tracker", lines, 2);
         waitRefresh();
@@ -2201,6 +2217,9 @@ namespace EPAPER_UI {
                 return;
             } else if (pressed == 2 || (touched && touch.home)) {
                 go(SCREEN_LAUNCHER);
+            } else if (pressed == 3) {
+                screen = SCREEN_LAUNCHER;       // where "Cancel" goes back
+                askPowerOff();
             } else if (touched) {
                 press(touch.x, touch.y);
             }
