@@ -49,6 +49,9 @@
 #define HEADER_TEXT_Y       25          // center of the banner texts, a bit below the middle
 #define MARGIN              20
 #define TITLE_LINE_H        5           // lines of the boot and sleep screens
+#define LAUNCHER_BORDER     5           // boxes of the launcher
+#define LIVE_DRAWS_MAX      60          // updates of the live data before a full clean
+#define SLEEP_CLEAN_TIME    (24 * 60 * 60 * 1000UL)     // the sleeping screen can stay for days
 #define KEYBOARD_Y          570
 #define KEY_H               78
 #define MESSAGES_PER_PAGE   7
@@ -159,6 +162,8 @@ bool            epdReady        = false;
 bool            epdRailsOn      = false;
 uint32_t        epdLastPresent  = 0;
 uint8_t         drawsSinceClean = 0;
+uint8_t         liveDraws       = 0;
+uint32_t        lastSleepDraw   = 0;
 
 
 // ---------------------------------------------------------------- state
@@ -314,6 +319,16 @@ namespace EPAPER_UI {
         }
     }
 
+    void deepClean() {                      // M5GFX skips the pixels that do not change: all of them go to black and white
+        for (uint32_t color : {BLACK_, WHITE_}) {
+            waitRefresh();
+            beginDraw(epd_mode_t::epd_quality);
+            epd.fillScreen(color);
+            present();
+        }
+        waitRefresh();
+    }
+
     // ------------------------------------------------------------ drawing helpers
 
     void text(const String& value, int x, int y, const lgfx::IFont* font, lgfx::textdatum_t datum = lgfx::textdatum_t::middle_left, uint32_t color = BLACK_) {
@@ -347,6 +362,11 @@ namespace EPAPER_UI {
 
     void addButton(int x, int y, int w, int h, std::function<void()> action) {
         buttons.push_back({(int16_t)x, (int16_t)y, (int16_t)w, (int16_t)h, action});
+    }
+
+    void drawFrame(int x, int y, int w, int h, int radius, int border) {        // white box with a solid border
+        epd.fillRoundRect(x, y, w, h, radius, BLACK_);
+        epd.fillRoundRect(x + border, y + border, w - 2 * border, h - 2 * border, radius - border, WHITE_);
     }
 
     void drawBox(int x, int y, int w, int h, const String& label, bool filled, const lgfx::IFont* font) {
@@ -474,8 +494,7 @@ namespace EPAPER_UI {
         const int size  = 240;
         const int x     = MARGIN + column * (size + 20);
         const int y     = 330 + line * (size + 20);
-        epd.fillRoundRect(x, y, size, size, 20, WHITE_);
-        for (int i = 0; i < 3; i++) epd.drawRoundRect(x + i, y + i, size - 2 * i, size - 2 * i, 20 - i, BLACK_);
+        drawFrame(x, y, size, size, 20, LAUNCHER_BORDER);
         text(title, x + size / 2, y + size / 2 - 16, &fonts::FreeSansBold18pt7b, lgfx::textdatum_t::middle_center);
         text(subtitle, x + size / 2, y + size / 2 + 32, &fonts::FreeSans12pt7b, lgfx::textdatum_t::middle_center);
         addButton(x, y, size, size, [target]() { go(target); });
@@ -500,13 +519,15 @@ namespace EPAPER_UI {
     void drawLauncher() {
         header("LoRa APRS Tracker", false);
         drawLauncherLive();
-        drawBox(MARGIN, 250, SCREEN_W - 2 * MARGIN, 48, "Board Settings", false, &fonts::FreeSansBold12pt7b);
+        drawFrame(MARGIN, 250, SCREEN_W - 2 * MARGIN, 48, 12, LAUNCHER_BORDER);
+        text("Board Settings", SCREEN_W / 2, 250 + 24, &fonts::FreeSansBold12pt7b, lgfx::textdatum_t::middle_center);
         addButton(0, 238, SCREEN_W, 76, []() { go(SCREEN_SETTINGS); });     // touch area is taller than the drawing
         tile(0, 0, "LoRa APRS", "Tracker", SCREEN_APRS);
         int messages = MSG_Utils::getNumAPRSMessages();
         if (messages > 0) text(String(messages) + (messages == 1 ? " message" : " messages"), MARGIN + 120, 330 + 205, &fonts::FreeSans12pt7b, lgfx::textdatum_t::middle_center);
-        tile(1, 0, "App 2", "coming soon", SCREEN_APP2);
-        tile(0, 1, "App 3", "coming soon", SCREEN_APP3);
+        tile(1, 0, "MAPs?", "coming soon", SCREEN_APP2);
+        tile(0, 1, "E-Pub", "Reader", SCREEN_APP3);
+        text("coming soon", MARGIN + 120, 590 + 205, &fonts::FreeSans12pt7b, lgfx::textdatum_t::middle_center);
         tile(1, 1, "App 4", "coming soon", SCREEN_APP4);
         text("v" + versionNumber + "  " + versionDate, SCREEN_W / 2, 910, &fonts::FreeSans9pt7b, lgfx::textdatum_t::middle_center);
     }
@@ -1873,7 +1894,10 @@ namespace EPAPER_UI {
         toastVisible = false;
         // full clean from time to time removes the ghosting left by the fast modes
         if (++drawsSinceClean >= 12) clean = true;
-        if (clean) drawsSinceClean = 0;
+        if (clean) {
+            drawsSinceClean = 0;
+            liveDraws       = 0;
+        }
         bool typing = screen == SCREEN_EDITOR && drawnScreen == SCREEN_EDITOR && !clean;
         drawnScreen = screen;
         beginDraw(clean ? epd_mode_t::epd_quality : (typing ? epd_mode_t::epd_fast : epd_mode_t::epd_text));
@@ -1881,8 +1905,8 @@ namespace EPAPER_UI {
         switch (screen) {
             case SCREEN_LAUNCHER:       drawLauncher(); break;
             case SCREEN_SETTINGS:       drawSettings(); break;
-            case SCREEN_APP2:           drawPlaceholder("App 2"); break;
-            case SCREEN_APP3:           drawPlaceholder("App 3"); break;
+            case SCREEN_APP2:           drawPlaceholder("MAPs?"); break;
+            case SCREEN_APP3:           drawPlaceholder("E-Pub Reader"); break;
             case SCREEN_APP4:           drawPlaceholder("App 4"); break;
             case SCREEN_APRS:           drawAprs(); break;
             case SCREEN_APRS_MENU:      drawAprsMenu(); break;
@@ -1935,6 +1959,10 @@ namespace EPAPER_UI {
         if (fullRedraw) {
             if (screen == SCREEN_WL_LOGIN && winlinkStatus == 5) screen = SCREEN_WL_MAILBOX;
             drawScreen();
+            return;
+        }
+        if (++liveDraws >= LIVE_DRAWS_MAX) {        // always in the same screen: it also needs a clean from time to time
+            drawScreen(true);
             return;
         }
         liveData = data;
@@ -2042,6 +2070,7 @@ namespace EPAPER_UI {
         present();
         waitRefresh();
         drawsSinceClean = 0;
+        lastSleepDraw   = millis();
     }
 
     void loadMessages() {
@@ -2146,21 +2175,29 @@ namespace EPAPER_UI {
         present();
     }
 
+    void drawAuthor(const String& version) {
+        text("by CE2RXU", SCREEN_W / 2, 860, &fonts::FreeSansBold18pt7b, lgfx::textdatum_t::middle_center);
+        text("v" + versionNumber + "  " + version, SCREEN_W / 2, 910, &fonts::FreeSans18pt7b, lgfx::textdatum_t::middle_center);
+    }
+
     void bootScreen(const String& version) {
         currentBeacon = &Config.beacons[myBeaconsIndex];        // the main loop is not running yet
         beginDraw(epd_mode_t::epd_text);
         epd.fillScreen(WHITE_);
         drawStationTitle();
-        text("by CE2RXU", SCREEN_W / 2, 860, &fonts::FreeSansBold18pt7b, lgfx::textdatum_t::middle_center);
-        text("v" + versionNumber + "  " + version, SCREEN_W / 2, 910, &fonts::FreeSans18pt7b, lgfx::textdatum_t::middle_center);
+        drawAuthor(version);
         present();
     }
 
-    void showPoweredOff(const char* button) {
-        const String line1 = "Powered off";
-        const String line2 = "Press " + String(button) + " to start";
-        const String* const lines[] = {&line1, &line2};
-        bootMessage("LoRa Tracker", lines, 2);
+    void showPoweredOff(const char* button) {   // like the boot screen. Full clean: it can stay for months
+        deepClean();
+        beginDraw(epd_mode_t::epd_quality);
+        epd.fillScreen(WHITE_);
+        drawStationTitle();
+        text("Powered off", SCREEN_W / 2, 530, &fonts::FreeSansBold24pt7b, lgfx::textdatum_t::middle_center);
+        text("Press " + String(button) + " to start", SCREEN_W / 2, 600, &fonts::FreeSans18pt7b, lgfx::textdatum_t::middle_center);
+        drawAuthor(versionDate);
+        present();
         waitRefresh();
     }
 
@@ -2200,6 +2237,13 @@ namespace EPAPER_UI {
                 loadMessages();
                 drawScreen();
             }
+        }
+        if (asleep && millis() - lastSleepDraw > SLEEP_CLEAN_TIME) {
+            setCpuFrequencyMhz(240);
+            deepClean();
+            loadMessages();
+            drawSleepScreen();
+            setCpuFrequencyMhz(80);
         }
 
         if (millis() - lastInputPoll >= 20) {

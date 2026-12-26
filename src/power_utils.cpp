@@ -517,16 +517,18 @@ namespace POWER_Utils {
             LoRa_Utils::sleepRadio();
             displayToggle(false);       // boards without PMU: screen would keep the last frame (e.g. "<<< TX >>>") during deep sleep
 
-            #ifdef T5S3_EPAPER                  // no timer here: it must stay off until a button or USB
+            #ifdef T5S3_EPAPER
                 if (!usbConnected) {
                     BQ_Power::batteryOff();
                     logger.log(logging::LoggerLevel::LOGGER_LEVEL_ERROR, "Main", "Battery not disconnected: deep sleep");
                     EPAPER_UI::showPoweredOff("BOOT");
                 }
-            #else
-                long DEEP_SLEEP_TIME_SEC = 1296000; // 15 days
-                esp_sleep_enable_timer_wakeup(1000000ULL * DEEP_SLEEP_TIME_SEC);
             #endif
+
+            // No timer: the board sleeps until RESET or its wake up button. With one it would start alone and drain the battery.
+            // Only as reference, to wake up after 30 days:
+            // long DEEP_SLEEP_TIME_SEC = 2592000; // 30 days
+            // esp_sleep_enable_timer_wakeup(1000000ULL * DEEP_SLEEP_TIME_SEC);
             delay(500);
             #ifdef HAS_EPAPER
                 EPAPER_Board::prepareDeepSleep();

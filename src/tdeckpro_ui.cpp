@@ -64,6 +64,7 @@
 #define WINLINK_INTERVAL    2000
 #define TOAST_TIME          4000
 #define TEST_BOX            30
+#define SLEEP_CLEAN_TIME    (24 * 60 * 60 * 1000UL)     // the sleeping screen can stay for days
 #define GPS_WINDOW_MAX      1500        // max time awake waiting for a fresh GPS position
 #define GPS_ECO_INTERVAL    10000       // max between GPS reads in Eco Mode: the sooner it has a position the sooner it is off
 #define GPS_MAX_AGE         10000       // for the beacon with comment
@@ -180,6 +181,7 @@ uint8_t         gpsIntervalIndex    = 1;
 bool            asleep              = false;
 uint32_t        lastActivity        = 0;
 uint32_t        sleepStart          = 0;
+uint32_t        lastSleepDraw       = 0;
 bool            usbPresent          = true;
 uint32_t        lastUsbCheck        = 0;
 uint32_t        nextGpsRead         = 0;
@@ -455,11 +457,15 @@ namespace EPAPER_UI {
         }
     }
 
+    void drawAuthor(const String& version) {
+        centered("by CE2RXU", 270, FONT_BOLD);
+        centered("v" + versionNumber + "  " + version, 296, FONT_TEXT);
+    }
+
     void bootScreen(const String& version) {
         canvas.fillScreen(WHITE_);
         drawStationTitle();
-        centered("by CE2RXU", 270, &fonts::FreeSansBold9pt7b);
-        centered("v" + versionNumber + "  " + version, 296, &fonts::FreeSans9pt7b);
+        drawAuthor(version);
         present(true);
     }
 
@@ -1943,6 +1949,7 @@ namespace EPAPER_UI {
         centered("(Sleeping, LoRa listening)", 284, FONT_TEXT);
         centered("Press a key or touch to wake", 306, FONT_TEXT);
         present(true);
+        lastSleepDraw = millis();
     }
 
     void goToSleep() {
@@ -2032,7 +2039,13 @@ namespace EPAPER_UI {
         bootButtonHeld = pressed;
         if (asleep) {
             TDeckPro_Input::poll();
-            if (newPress || TDeckPro_Input::lastActivity() > sleepStart) wake();
+            if (newPress || TDeckPro_Input::lastActivity() > sleepStart) {
+                wake();
+            } else if (millis() - lastSleepDraw > SLEEP_CLEAN_TIME) {
+                setCpuFrequencyMhz(240);
+                drawSleepScreen();                  // full refresh: every pixel moves
+                setCpuFrequencyMhz(80);
+            }
             return;
         }
         if (newPress) {
@@ -2125,13 +2138,13 @@ namespace EPAPER_UI {
         return TDeckPro_Input::readKey(key);
     }
 
-    void showPoweredOff(const char* button) {
-        const String line1 = "Powered off";
-        const String line2 = "Press " + String(button) + " to start";
-        const String* const lines[] = {&line1, &line2};
-        partialRefreshes = FULL_REFRESH_EVERY;
-        screen = SCREEN_LAUNCHER;
-        bootMessage("LoRa APRS Tracker", lines, 2);
+    void showPoweredOff(const char* button) {       // like the boot screen
+        canvas.fillScreen(WHITE_);
+        drawStationTitle();
+        centered("Powered off", 178, FONT_BIG);
+        centered("Press " + String(button) + " to start", 206, FONT_TEXT);
+        drawAuthor(versionDate);
+        present(true);
     }
 
 }
