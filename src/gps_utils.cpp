@@ -73,10 +73,8 @@ float       bearing         = 0;
 
 bool        gpsIsActive     = true;
 
-#if defined(TTGO_T_Beam_S3_SUPREME_V3) || defined(T5S3_EPAPER)      // boards sold with one GPS or the other
-    #define GPS_MODEL_CHANGES
+#ifdef GPS_MODEL_CHANGES
     #define GPS_MODEL_FILE  "/gps_model.dat"
-    enum GPSModel {GPS_UNKNOWN, GPS_L76K, GPS_UBLOX_M10};
     GPSModel    gpsModel    = GPS_UNKNOWN;
 #endif
 

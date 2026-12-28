@@ -23,18 +23,26 @@
 #include <driver/gpio.h>
 #include <esp_sleep.h>
 #include <logger.h>
+#include <TinyGPS++.h>
 #include <Wire.h>
 #include <SPI.h>
 #include "tdeckpro_board.h"
 #include "tdeckpro_input.h"
 #include "bq_power.h"
+#include "gps_utils.h"
 
 #define DRV2605_ADDR        0x5A        // vibration driver, only in V1.1
+#define GPS_TAIL_TIME       500         // after the sleep command it still ends what it was saying
+#define GPS_QUIET_TIME      1700        // and it talks every second: silent until here, it is asleep
+#define GPS_ANSWER_TIME     1500        // to wake up
+#define GPS_MIN_BYTES       20          // less can be noise in the line
+#define GPS_MAX_TRIES       3
 
 extern logging::Logger  logger;
 extern bool             disableGPS;
 extern bool             operationDone;
 extern HardwareSerial   gpsSerial;
+extern TinyGPSPlus      gps;
 
 bool    boardIsV11      = false;
 
@@ -157,7 +165,7 @@ namespace TDeckPro_Board {
         return userWake;
     }
 
-    void gpsPower(bool on) {
+    void gpsRail(bool on) {
         static uint32_t baud = GPS_BAUDRATE;
         if (on) {
             digitalWrite(BOARD_GPS_EN, HIGH);
@@ -169,6 +177,96 @@ namespace TDeckPro_Board {
             pinMode(GPS_RX, INPUT);                 // without power its pins must not be driven
             pinMode(GPS_TX, INPUT);
             digitalWrite(BOARD_GPS_EN, LOW);
+        }
+    }
+
+    // u-blox M10: UBX-RXM-PMREQ without time limit, any byte in its RX pin wakes it up
+    const uint8_t gpsSleepCommand[] = {0xB5, 0x62, 0x02, 0x41, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                                       0x06, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x61, 0x6B};
+    enum GPSState {GPS_RUNNING, GPS_GOING_TO_SLEEP, GPS_SLEEPING, GPS_WAKING_UP, GPS_WITHOUT_POWER};
+    GPSState    gpsState        = GPS_RUNNING;
+    uint32_t    gpsStateTime    = 0;
+    uint32_t    gpsCharsBefore  = 0;
+    int         gpsBytes        = 0;
+    int         gpsTries        = 0;
+
+    void setGpsState(GPSState state) {
+        gpsState        = state;
+        gpsStateTime    = millis();
+        gpsBytes        = 0;
+        gpsCharsBefore  = gps.charsProcessed();
+    }
+
+    void askGps(GPSState state) {
+        if (state == GPS_GOING_TO_SLEEP) {
+            gpsSerial.write(gpsSleepCommand, sizeof(gpsSleepCommand));
+        } else {
+            gpsSerial.write(0xFF);
+        }
+        gpsSerial.flush();
+        gpsTries++;
+        setGpsState(state);
+    }
+
+    void gpsPower(bool on) {
+        gpsTries = 0;
+        if (on) {
+            if (gpsState == GPS_WITHOUT_POWER) {
+                gpsRail(true);
+                setGpsState(GPS_RUNNING);
+            } else if (gpsState != GPS_RUNNING) {
+                askGps(GPS_WAKING_UP);
+            }
+        } else if (gpsModel == GPS_UBLOX_M10) {
+            askGps(GPS_GOING_TO_SLEEP);
+        } else {
+            gpsRail(false);
+            setGpsState(GPS_WITHOUT_POWER);
+        }
+    }
+
+    bool gpsIsChanging() {
+        return gpsState == GPS_GOING_TO_SLEEP || gpsState == GPS_WAKING_UP;
+    }
+
+    void gpsCheck() {
+        const uint32_t elapsed = millis() - gpsStateTime;
+        if (gpsState == GPS_WAKING_UP) {
+            if (gpsSerial.available() > 0 || gps.charsProcessed() != gpsCharsBefore) {
+                setGpsState(GPS_RUNNING);
+            } else if (elapsed > GPS_ANSWER_TIME) {
+                if (gpsTries < GPS_MAX_TRIES) {
+                    askGps(GPS_WAKING_UP);
+                } else {
+                    logger.log(logging::LoggerLevel::LOGGER_LEVEL_WARN, "GPS", "It does not wake up: power off and on");
+                    gpsRail(false);
+                    delay(200);
+                    gpsRail(true);
+                    setGpsState(GPS_RUNNING);
+                }
+            }
+            return;
+        }
+        if (gpsState != GPS_GOING_TO_SLEEP && gpsState != GPS_SLEEPING) return;
+        while (gpsSerial.available() > 0) {
+            gpsSerial.read();
+            gpsBytes++;
+        }
+        if (gpsState == GPS_GOING_TO_SLEEP && elapsed < GPS_TAIL_TIME) gpsBytes = 0;
+        if (gpsBytes >= GPS_MIN_BYTES) {        // still awake, or it woke up alone
+            if (gpsState == GPS_SLEEPING) {
+                logger.log(logging::LoggerLevel::LOGGER_LEVEL_WARN, "GPS", "It woke up alone after %u s", (unsigned int)(elapsed / 1000));
+                gpsTries = 0;
+            }
+            if (gpsTries < GPS_MAX_TRIES) {
+                askGps(GPS_GOING_TO_SLEEP);
+            } else {
+                logger.log(logging::LoggerLevel::LOGGER_LEVEL_WARN, "GPS", "It does not sleep: power off");
+                gpsRail(false);
+                setGpsState(GPS_WITHOUT_POWER);
+            }
+        } else if (gpsState == GPS_GOING_TO_SLEEP && elapsed > GPS_QUIET_TIME) {
+            setGpsState(GPS_SLEEPING);
         }
     }
 

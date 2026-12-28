@@ -30,7 +30,9 @@ namespace TDeckPro_Board {
     bool    deviceFound(uint8_t address);
     bool    bootButtonPressed();
     void    vibrate();
-    void    gpsPower(bool on);          // its memory keeps the backup supply
+    void    gpsPower(bool on);          // u-blox M10: it sleeps with a command. Any other: power off, its memory keeps the backup supply
+    void    gpsCheck();                 // every loop: the M10 has to obey, if not it is turned off
+    bool    gpsIsChanging();            // it was told to sleep or to wake up and it is not confirmed yet
     bool    lightSleep(uint32_t milliseconds);      // LoRa keeps listening and GPS on. True if it was a key, a touch or BOOT
     void    prepareDeepSleep();         // everything off, BOOT button wakes the board
 

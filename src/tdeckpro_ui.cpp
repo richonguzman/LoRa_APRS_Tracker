@@ -2062,6 +2062,7 @@ namespace EPAPER_UI {
     }
 
     void loop() {
+        TDeckPro_Board::gpsCheck();
         const int messages  = MSG_Utils::getNumAPRSMessages();
         const int mails     = MSG_Utils::getNumWLNKMails();
         if (messages != knownMessages || mails != knownMails) {
@@ -2118,7 +2119,7 @@ namespace EPAPER_UI {
     }
 
     void sleepIfPossible() {
-        if (!asleep || bluetoothActive || operationDone || transmitFlag) return;
+        if (!asleep || bluetoothActive || operationDone || transmitFlag || TDeckPro_Board::gpsIsChanging()) return;
         if (MSG_Utils::hasMessagesToSend()) return;
         if (lastUsbCheck == 0 || millis() - lastUsbCheck > 5000) {
             usbPresent      = BQ_Power::usbConnected();

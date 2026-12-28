@@ -21,6 +21,13 @@
 
 #include <Arduino.h>
 
+// boards sold with one GPS or the other, or with a u-blox M10 that can sleep with a command
+#if defined(TTGO_T_Beam_S3_SUPREME_V3) || defined(T5S3_EPAPER) || defined(TTGO_T_DECK_PRO) || defined(TTGO_T_DECK_PLUS)
+    #define GPS_MODEL_CHANGES
+    enum GPSModel {GPS_UNKNOWN, GPS_L76K, GPS_UBLOX_M10};
+    extern GPSModel gpsModel;
+#endif
+
 
 namespace GPS_Utils {
 
