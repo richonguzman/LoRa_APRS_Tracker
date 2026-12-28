@@ -149,7 +149,7 @@ namespace GPS_Utils {
         return 0;
     }
 
-    #ifdef TTGO_T_Beam_S3_SUPREME_V3
+    #if defined(TTGO_T_Beam_S3_SUPREME_V3) || defined(T5S3_EPAPER)      // sold with L76K or u-blox M10
         bool isL76K() {                     // asks for its firmware version, a u-blox does not know this sentence
             String line = "";
             for (int i = 0; i < 2; i++) {
@@ -204,6 +204,9 @@ namespace GPS_Utils {
                 gpsHasStandby = true;
             }
             logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "GPS", "%s", gpsHasStandby ? "L76K: Eco Mode with standby" : "u-blox / other: Eco Mode turns it off");
+        #endif
+        #ifdef T5S3_EPAPER
+            logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "GPS", "Model: %s", detectedBaud == 0 ? "not found" : isL76K() ? "L76K" : "u-blox M10Q");
         #endif
     }
 
