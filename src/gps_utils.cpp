@@ -151,14 +151,9 @@ namespace GPS_Utils {
             logger.log(logging::LoggerLevel::LOGGER_LEVEL_WARN, "Main", "GPS disabled");
             return;
         }
-        #ifdef LIGHTTRACKER_PLUS_1_0
+        #ifdef GPS_VCC
             pinMode(GPS_VCC, OUTPUT);
-            digitalWrite(GPS_VCC, LOW);
-            delay(200);
-        #endif
-        #if defined(F4GOH_1W_LoRa_Tracker_E22_400M30S) || defined(F4GOH_1W_LoRa_Tracker_E220_400M30S)
-            pinMode(GPS_VCC, OUTPUT);
-            digitalWrite(GPS_VCC, HIGH);
+            POWER_Utils::activateGPS();
             delay(200);
         #endif
 

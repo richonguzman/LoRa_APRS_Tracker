@@ -45,9 +45,11 @@
     #define OLED_RST            -1
 
     //  GPS
+    #define HAS_GPS_CTRL
     #define GPS_RX              17
     #define GPS_TX              18
     #define GPS_VCC             33    //#define LED_PIN             16
+    #define GPS_VCC_ON          LOW
 
     //  OTHER
     #define BUTTON_PIN          0

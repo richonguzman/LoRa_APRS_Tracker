@@ -67,6 +67,9 @@
 extern  Configuration                   Config;
 extern  logging::Logger                 logger;
 extern  bool                            gpsIsActive;
+#ifdef GPS_VCC
+    extern  HardwareSerial              gpsSerial;
+#endif
 
 bool    pmuInterrupt;
 bool    disableGPS;
@@ -167,6 +170,22 @@ namespace POWER_Utils {
         #endif
     }
 
+    #ifdef GPS_VCC
+        void gpsPower(bool on) {
+            static uint32_t baud = 0;       // 0 = serial port not started yet
+            if (on) {
+                digitalWrite(GPS_VCC, GPS_VCC_ON);
+                if (baud > 0) gpsSerial.begin(baud, SERIAL_8N1, GPS_TX, GPS_RX);
+            } else {
+                baud = gpsSerial.baudRate();
+                gpsSerial.end();
+                pinMode(GPS_RX, INPUT);     // without power its pins must not be driven
+                pinMode(GPS_TX, INPUT);
+                digitalWrite(GPS_VCC, !GPS_VCC_ON);
+            }
+        }
+    #endif
+
     void activateGPS() {
         #ifdef HAS_AXP192
             PMU.setLDO3Voltage(3300);
@@ -191,6 +210,9 @@ namespace POWER_Utils {
         #ifdef THINKNODE_M5
             ThinkNodeM5_Board::gpsPower(true);
         #endif
+        #ifdef GPS_VCC
+            gpsPower(true);
+        #endif
         gpsIsActive = true;
     }
 
@@ -214,6 +236,9 @@ namespace POWER_Utils {
         #endif
         #ifdef THINKNODE_M5
             ThinkNodeM5_Board::gpsPower(false);
+        #endif
+        #ifdef GPS_VCC
+            gpsPower(false);
         #endif
         gpsIsActive = false;
     }
