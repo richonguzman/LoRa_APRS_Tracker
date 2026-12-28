@@ -210,6 +210,10 @@ namespace POWER_Utils {
         #ifdef THINKNODE_M5
             ThinkNodeM5_Board::gpsPower(true);
         #endif
+        #ifdef TTGO_T_BEAM_1W
+            pinMode(GPS_PPS, INPUT);
+            digitalWrite(GPS_WAKEUP, HIGH);
+        #endif
         #ifdef GPS_VCC
             gpsPower(true);
         #endif
@@ -236,6 +240,11 @@ namespace POWER_Utils {
         #endif
         #ifdef THINKNODE_M5
             ThinkNodeM5_Board::gpsPower(false);
+        #endif
+        #ifdef TTGO_T_BEAM_1W
+            digitalWrite(GPS_WAKEUP, LOW);
+            pinMode(GPS_PPS, OUTPUT);           // PPS stays high in standby: the green led would be on all the time
+            digitalWrite(GPS_PPS, LOW);
         #endif
         #ifdef GPS_VCC
             gpsPower(false);

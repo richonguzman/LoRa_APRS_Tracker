@@ -151,6 +151,10 @@ namespace GPS_Utils {
             logger.log(logging::LoggerLevel::LOGGER_LEVEL_WARN, "Main", "GPS disabled");
             return;
         }
+        #ifdef TTGO_T_BEAM_1W
+            pinMode(GPS_WAKEUP, OUTPUT);
+            POWER_Utils::activateGPS();
+        #endif
         #ifdef GPS_VCC
             pinMode(GPS_VCC, OUTPUT);
             POWER_Utils::activateGPS();

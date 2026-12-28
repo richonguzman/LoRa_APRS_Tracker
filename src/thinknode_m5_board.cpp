@@ -71,22 +71,22 @@ namespace ThinkNodeM5_Board {
         if (thinkNodeM5v2) {
             pinMode(GPS_RESET_PIN, OUTPUT);
             digitalWrite(GPS_RESET_PIN, LOW);
-            pinMode(GPS_STANDBY_PIN, OUTPUT);
-            digitalWrite(GPS_STANDBY_PIN, LOW);
+            pinMode(GPS_WAKEUP, OUTPUT);
+            digitalWrite(GPS_WAKEUP, LOW);
             pinMode(GPS_CORE_EN_PIN, OUTPUT);
             digitalWrite(GPS_CORE_EN_PIN, LOW);
             delay(10);
             digitalWrite(GPS_CORE_EN_PIN, HIGH);
             delay(100);
-            digitalWrite(GPS_STANDBY_PIN, HIGH);    // the wake up edge only counts with the core already powered
+            digitalWrite(GPS_WAKEUP, HIGH);    // the wake up edge only counts with the core already powered
             delay(10);
-            digitalWrite(GPS_STANDBY_PIN, LOW);
+            digitalWrite(GPS_WAKEUP, LOW);
         } else {
             pinMode(GPS_CORE_EN_PIN, INPUT);
             pinMode(GPS_RESET_PIN, OUTPUT);
             digitalWrite(GPS_RESET_PIN, HIGH);
-            pinMode(GPS_STANDBY_PIN, OUTPUT);
-            digitalWrite(GPS_STANDBY_PIN, HIGH);
+            pinMode(GPS_WAKEUP, OUTPUT);
+            digitalWrite(GPS_WAKEUP, HIGH);
         }
     }
 
@@ -132,12 +132,12 @@ namespace ThinkNodeM5_Board {
     void gpsPower(bool on) {
         // v1.0: standby of the L76K, it keeps its memory for a hot start.
         // v2.0: the AG3352 needs other steps (not tested yet), so it stays on and it is only not used
-        if (!thinkNodeM5v2) digitalWrite(GPS_STANDBY_PIN, on ? HIGH : LOW);
+        if (!thinkNodeM5v2) digitalWrite(GPS_WAKEUP, on ? HIGH : LOW);
     }
 
     void prepareDeepSleep() {
         if (thinkNodeM5v2) {
-            digitalWrite(GPS_STANDBY_PIN, LOW);
+            digitalWrite(GPS_WAKEUP, LOW);
             digitalWrite(GPS_CORE_EN_PIN, LOW);
             for (gpio_num_t pin : gpsPins) {        // a driven pin would power the GPS from its inputs and leave it stuck
                 if (pin != (gpio_num_t)GPS_CORE_EN_PIN) rtc_gpio_isolate(pin);

@@ -52,7 +52,7 @@
     #define GPS_TX              (thinkNodeM5v2 ? 20 : 19)
     #define GPS_RX              (thinkNodeM5v2 ? 19 : 20)
     #define GPS_RESET_PIN       13          // v1.0: LOW resets, v2.0: HIGH resets
-    #define GPS_STANDBY_PIN     11          // v1.0: LOW allows sleep, v2.0: RTC_INT, a rising edge wakes it up
+    #define GPS_WAKEUP          11          // v1.0: LOW allows sleep, v2.0: RTC_INT, a rising edge wakes it up
     #define HAS_GPS_CTRL                    // GPS Eco Mode of each profile (v1.0: standby pin)
     #define HAS_GPS_SWITCH                  // slide switch on the side. On v1.0 it also cuts the power of the GPS
     #define GPS_SWITCH_PIN      (thinkNodeM5v2 ? 18 : 10)   // HIGH = on

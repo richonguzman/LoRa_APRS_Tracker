@@ -44,10 +44,11 @@
     #define OLED_RST            -1
 
     //  GPS
+    #define HAS_GPS_CTRL
     #define GPS_RX              6
     #define GPS_TX              5
-    #define GPS_PPS             7
-    #define GPS_WAKEUP          16
+    #define GPS_PPS             7   // drives the green led too
+    #define GPS_WAKEUP          16  // LOW = L76K in standby. Its power is always on
 
     //  OTHER
     #define BUTTON_PIN          0 // The middle button GPIO on the T-Beam
