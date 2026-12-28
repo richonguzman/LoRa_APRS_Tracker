@@ -73,6 +73,13 @@ float       bearing         = 0;
 
 bool        gpsIsActive     = true;
 
+#if defined(TTGO_T_Beam_S3_SUPREME_V3) || defined(T5S3_EPAPER)      // boards sold with one GPS or the other
+    #define GPS_MODEL_CHANGES
+    #define GPS_MODEL_FILE  "/gps_model.dat"
+    enum GPSModel {GPS_UNKNOWN, GPS_L76K, GPS_UBLOX_M10};
+    GPSModel    gpsModel    = GPS_UNKNOWN;
+#endif
+
 String      nmeaSentence    = "";
 
 
@@ -149,24 +156,93 @@ namespace GPS_Utils {
         return 0;
     }
 
-    #if defined(TTGO_T_Beam_S3_SUPREME_V3) || defined(T5S3_EPAPER)      // sold with L76K or u-blox M10
-        bool isL76K() {                     // asks for its firmware version, a u-blox does not know this sentence
+    #ifdef GPS_MODEL_CHANGES
+        bool answersAsL76K() {              // asks for its firmware version
+            gpsSerial.print("$PCAS06,0*1B\r\n");
             String line = "";
-            for (int i = 0; i < 2; i++) {
-                gpsSerial.print("$PCAS06,0*1B\r\n");
-                const uint32_t start = millis();
-                while (millis() - start < 500) {
-                    if (gpsSerial.available() == 0) {
-                        delay(5);
-                        continue;
-                    }
-                    const char c = gpsSerial.read();
-                    if (c == '$') line = "";
-                    if (line.length() < 30) line += c;
-                    if (line.startsWith("$GPTXT,01,01,02,SW=")) return true;
+            const uint32_t start = millis();
+            while (millis() - start < 500) {
+                if (gpsSerial.available() == 0) {
+                    delay(5);
+                    continue;
                 }
+                const char c = gpsSerial.read();
+                if (c == '$') line = "";
+                if (line.length() < 30) line += c;
+                if (line.startsWith("$GPTXT,01,01,02,SW=")) return true;
             }
             return false;
+        }
+
+        bool answersAsUbloxM10() {          // UBX-MON-VER: 30 bytes of software version + 10 of hardware version ("000A0000" = M10)
+            const uint8_t question[]    = {0xB5, 0x62, 0x0A, 0x04, 0x00, 0x00, 0x0E, 0x34};
+            const uint8_t header[]      = {0xB5, 0x62, 0x0A, 0x04};
+            gpsSerial.write(question, sizeof(question));
+            char hardware[5]    = "";
+            uint16_t position   = 0;        // in the answer
+            uint16_t length     = 0;
+            uint8_t sumA = 0, sumB = 0;
+            const uint32_t start = millis();
+            while (millis() - start < 1000) {
+                if (gpsSerial.available() == 0) {
+                    delay(5);
+                    continue;
+                }
+                const uint8_t c = gpsSerial.read();
+                if (position < sizeof(header) && c != header[position]) {
+                    position = c == header[0] ? 1 : 0;
+                    continue;
+                }
+                if (position == sizeof(header) + 2 + length && length > 0) {        // checksum of class, id, length and payload
+                    if (c != sumA) return false;
+                    position++;
+                    continue;
+                }
+                if (position == sizeof(header) + 3 + length && length > 0) return c == sumB && strcmp(hardware, "000A") == 0;
+                if (position == 2) sumA = sumB = 0;
+                if (position >= 2) {
+                    sumA += c;
+                    sumB += sumA;
+                }
+                if (position == 4) length = c;
+                if (position == 5) length |= c << 8;
+                if (position == 5 && (length < 40 || length > 1000)) {
+                    position    = 0;
+                    length      = 0;
+                    continue;
+                }
+                if (position >= 36 && position < 40) hardware[position - 36] = c;
+                position++;
+            }
+            return false;
+        }
+
+        // only what the GPS answers is saved: if it does not answer, it is asked again the next time
+        void identifyModel(bool sameGPS) {
+            if (sameGPS) {
+                File file = SPIFFS.open(GPS_MODEL_FILE, "r");
+                if (file) {
+                    const int saved = file.readString().toInt();
+                    file.close();
+                    if (saved == GPS_L76K || saved == GPS_UBLOX_M10) gpsModel = static_cast<GPSModel>(saved);
+                }
+            }
+            const bool isSaved = gpsModel != GPS_UNKNOWN;
+            for (int i = 0; i < 2 && gpsModel == GPS_UNKNOWN; i++) {
+                if (answersAsL76K()) {
+                    gpsModel = GPS_L76K;
+                } else if (answersAsUbloxM10()) {
+                    gpsModel = GPS_UBLOX_M10;
+                }
+            }
+            if (!isSaved && gpsModel != GPS_UNKNOWN) {
+                File file = SPIFFS.open(GPS_MODEL_FILE, "w");
+                if (file) {
+                    file.print(static_cast<int>(gpsModel));
+                    file.close();
+                }
+            }
+            logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "GPS", "Model: %s%s", gpsModel == GPS_L76K ? "L76K" : gpsModel == GPS_UBLOX_M10 ? "u-blox M10" : "unknown", isSaved ? " (saved)" : "");
         }
     #endif
 
@@ -185,6 +261,9 @@ namespace GPS_Utils {
             delay(200);
         #endif
 
+        #ifdef GPS_MODEL_CHANGES
+            const uint32_t savedBaud = readSavedBaudRate();
+        #endif
         uint32_t detectedBaud = detectBaudRate();
         if (detectedBaud != 0) {
             logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "GPS", "Baud rate detected: %u", detectedBaud);
@@ -197,16 +276,15 @@ namespace GPS_Utils {
             #endif
             gpsSerial.begin(GPS_BAUD, SERIAL_8N1, GPS_TX, GPS_RX);
         }
+        #ifdef GPS_MODEL_CHANGES
+            if (detectedBaud != 0) identifyModel(detectedBaud == savedBaud);
+        #endif
         #ifdef TTGO_T_Beam_S3_SUPREME_V3
-            if (isL76K()) {
+            if (gpsModel == GPS_L76K) {     // it sleeps with its pin, the other one is turned off
                 pinMode(GPS_WAKEUP, OUTPUT);
                 digitalWrite(GPS_WAKEUP, HIGH);
                 gpsHasStandby = true;
             }
-            logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "GPS", "%s", gpsHasStandby ? "L76K: Eco Mode with standby" : "u-blox / other: Eco Mode turns it off");
-        #endif
-        #ifdef T5S3_EPAPER
-            logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "GPS", "Model: %s", detectedBaud == 0 ? "not found" : isL76K() ? "L76K" : "u-blox M10Q");
         #endif
     }
 
