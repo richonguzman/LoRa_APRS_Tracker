@@ -60,6 +60,9 @@ extern bool                 winlinkCommentState;
 extern bool                 wxModuleFound;
 extern bool                 gpsIsActive;
 extern bool                 gpsShouldSleep;
+#ifdef TTGO_T_DECK_PRO
+    extern bool             loraIsOff;
+#endif
 
 
 bool	    sendStandingUpdate      = false;
@@ -192,6 +195,13 @@ namespace STATION_Utils {
     }
 
     void sendBeacon() {
+        #ifdef TTGO_T_DECK_PRO
+            if (loraIsOff) {
+                sendUpdate = false;
+                if (Config.battery.monitorVoltage && BATTERY_Utils::getBatteryInfoVoltage().toFloat() < Config.battery.sleepVoltage * BATTERY_CELLS) POWER_Utils::shutdown();
+                return;
+            }
+        #endif
         if (sendStartTelemetry && ((Config.battery.sendVoltage && Config.battery.voltageAsTelemetry) || (Config.telemetry.sendTelemetry && wxModuleFound)) && lastTxTime > 0) TELEMETRY_Utils::sendEquationsUnitsParameters();
 
         String path = Config.path;

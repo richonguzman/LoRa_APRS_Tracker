@@ -28,6 +28,9 @@ namespace SLEEP_Utils {
     void gpsWakeUp();
     int32_t gpsWakeUpIn();      // GPS Eco Mode: ms until the GPS is needed again, negative = now
     void checkIfGPSShouldSleep();
+    void checkGPSSwitch();
+    bool gpsPositionIsOld();    // GPS is off, or on again but still without a new position
+    bool gpsSwitchedOff();      // only boards with a GPS switch: nothing wakes up the GPS until it is on again
 
 }
 

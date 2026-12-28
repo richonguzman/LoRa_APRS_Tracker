@@ -266,6 +266,7 @@ void loop() {
     STATION_Utils::checkListenedStationsByTimeAndDelete();
 
     lastTx = millis() - lastTxTime;
+    SLEEP_Utils::checkGPSSwitch();
     if (gpsIsActive) {
         GPS_Utils::getData();
         bool gps_time_update = gps.time.isUpdated();
@@ -295,7 +296,7 @@ void loop() {
         SLEEP_Utils::checkIfGPSShouldSleep();
     } else {
         if (SLEEP_Utils::gpsWakeUpIn() < 0) SLEEP_Utils::gpsWakeUp();
-        if (smartBeaconActive) STATION_Utils::checkStandingUpdateTime();
+        if (smartBeaconActive && !SLEEP_Utils::gpsSwitchedOff()) STATION_Utils::checkStandingUpdateTime();
         if (millis() - refreshDisplayTime >= 1000) {
             #ifndef HAS_EPAPER
                 MENU_Utils::showOnScreen();

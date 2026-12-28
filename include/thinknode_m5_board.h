@@ -26,6 +26,7 @@ namespace ThinkNodeM5_Board {
     void begin();
     void setBacklight(bool on);
     void toggleBacklight();
+    void gpsPower(bool on);
     void prepareDeepSleep();
 
 }

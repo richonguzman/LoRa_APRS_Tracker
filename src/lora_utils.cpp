@@ -77,6 +77,10 @@ int     cadLastError    = 0;
     #define RADIO_MAX_POWER CHIP_MAX_POWER
 #endif
 
+#ifdef TTGO_T_DECK_PRO
+    extern bool loraIsOff;      // turned off in Board Settings
+#endif
+
 namespace LoRa_Utils {
 
     void setFlag(void) {
@@ -116,6 +120,9 @@ namespace LoRa_Utils {
     }
 
     void applyLoRaType() {
+        #ifdef TTGO_T_DECK_PRO
+            if (loraIsOff) return;      // applied when it is on again
+        #endif
         #ifdef HAS_EPAPER
             radio.standby();
         #endif
@@ -299,6 +306,12 @@ namespace LoRa_Utils {
     }
 
     void sendNewPacket(const String& newPacket) {
+        #ifdef TTGO_T_DECK_PRO
+            if (loraIsOff) {
+                logger.log(logging::LoggerLevel::LOGGER_LEVEL_WARN, "LoRa Tx", "Not sent, LoRa is off: %s", newPacket.c_str());
+                return;
+            }
+        #endif
         // never Tx as NOCALL: checks the header (sender and path), so packets from the phone with a valid callsign still go out
         if (APRSPacketLib::checkNocall(newPacket.substring(0, newPacket.indexOf(":")))) {
             logger.log(logging::LoggerLevel::LOGGER_LEVEL_ERROR, "LoRa Tx", "Not sent, callsign is NOCALL: %s", newPacket.c_str());
@@ -397,6 +410,9 @@ namespace LoRa_Utils {
     ReceivedLoRaPacket receivePacket() {
         ReceivedLoRaPacket receivedLoraPacket;
         String packet = "";
+        #ifdef TTGO_T_DECK_PRO
+            if (loraIsOff) return receivedLoraPacket;
+        #endif
         if (operationDone) {
             operationDone = false;
             if (transmitFlag) {
@@ -425,6 +441,9 @@ namespace LoRa_Utils {
     }
 
     void sleepRadio() {
+        #ifdef TTGO_T_DECK_PRO
+            if (loraIsOff) return;      // already asleep
+        #endif
         radio.sleep();
     }
 

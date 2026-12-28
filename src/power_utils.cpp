@@ -188,6 +188,9 @@ namespace POWER_Utils {
         #ifdef TTGO_T_DECK_PRO
             TDeckPro_Board::gpsPower(true);
         #endif
+        #ifdef THINKNODE_M5
+            ThinkNodeM5_Board::gpsPower(true);
+        #endif
         gpsIsActive = true;
     }
 
@@ -208,6 +211,9 @@ namespace POWER_Utils {
         #endif
         #ifdef TTGO_T_DECK_PRO
             TDeckPro_Board::gpsPower(false);
+        #endif
+        #ifdef THINKNODE_M5
+            ThinkNodeM5_Board::gpsPower(false);
         #endif
         gpsIsActive = false;
     }

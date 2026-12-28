@@ -27,6 +27,7 @@
 #include "board_pinout.h"
 #include "power_utils.h"
 #include "menu_utils.h"
+#include "sleep_utils.h"
 #include "msg_utils.h"
 #include "gps_utils.h"
 #include "wx_utils.h"
@@ -735,8 +736,9 @@ namespace MENU_Utils {
                 } else {
                     const auto time_now = now();
                     secondRowMainMenu = Utils::createDateString(time_now) + "   " + Utils::createTimeString(time_now);
+                    const bool positionIsOld = gps.location.isValid() && SLEEP_Utils::gpsPositionIsOld();     // last one is still shown, with "--" instead of satellites
                     if (time_now % 10 < 5) {
-                        if (gps.satellites.value() == 0) {
+                        if (gps.satellites.value() == 0 && !positionIsOld) {
                             thirdRowMainMenu = "WAITING FOR GPS:";
                         } else {
                             thirdRowMainMenu = String(gps.location.lat(), 4);
@@ -767,7 +769,7 @@ namespace MENU_Utils {
                     }
 
                     if (gps.satellites.value() <= 9) thirdRowMainMenu += " ";
-                    if (gpsIsActive) {
+                    if (gpsIsActive && !positionIsOld) {
                         thirdRowMainMenu += String(gps.satellites.value());
                         thirdRowMainMenu += hdopState;
                     } else {
@@ -812,7 +814,9 @@ namespace MENU_Utils {
                         fourthRowMainMenu += String(MSG_Utils::getNumAPRSMessages());
                         fourthRowMainMenu += " ***";
                     }
-                    if (!gpsIsActive) {
+                    if (SLEEP_Utils::gpsSwitchedOff()) {        // it can be off for days: new messages have to be seen
+                        if (MSG_Utils::getNumWLNKMails() == 0 && MSG_Utils::getNumAPRSMessages() == 0) fourthRowMainMenu = "** GPS SWITCH OFF **";
+                    } else if (!gpsIsActive) {
                         fourthRowMainMenu = "*** GPS  SLEEPING ***";
                     }
                 }

@@ -20,6 +20,7 @@
 #include "sleep_utils.h"
 #include "power_utils.h"
 #include "configuration.h"
+#include "display.h"
 #include <TinyGPS++.h>
 
 
@@ -29,16 +30,41 @@ extern uint32_t         lastTxTime;
 extern uint32_t         txInterval;
 extern bool             smartBeaconActive;
 extern bool             gpsIsActive;
+extern bool             disableGPS;
+extern bool             sendUpdate;
 extern TinyGPSPlus      gps;
+extern HardwareSerial   gpsSerial;
+
+#ifdef TTGO_T_DECK_PRO
+    extern bool         loraIsOff;
+#endif
 
 bool gpsShouldSleep     = false;
 uint32_t gpsWakeUpTime  = 0;        // 0 = not waiting for the first position
 
+#ifdef HAS_GPS_SWITCH
+    #define GPS_SWITCH_DEBOUNCE 100
+    bool        gpsSwitchIsOff  = false;
+    uint32_t    gpsSwitchTime   = 0;        // last time it was as expected
+#endif
+
 
 namespace SLEEP_Utils {
 
+    bool gpsSwitchedOff() {
+        #ifdef HAS_GPS_SWITCH
+            return gpsSwitchIsOff;
+        #else
+            return false;
+        #endif
+    }
+
+    bool gpsPositionIsOld() {
+        return !gpsIsActive || gpsWakeUpTime != 0;
+    }
+
     void gpsSleep() {
-        #ifdef HAS_GPS_CTRL
+        #if defined(HAS_GPS_CTRL) || defined(HAS_GPS_SWITCH)
             if (gpsIsActive) {
                 POWER_Utils::deactivateGPS();
                 lastGPSTime = millis();
@@ -50,8 +76,9 @@ namespace SLEEP_Utils {
     }
 
     void gpsWakeUp() {
-        #ifdef HAS_GPS_CTRL
-            if (!gpsIsActive) {
+        #if defined(HAS_GPS_CTRL) || defined(HAS_GPS_SWITCH)
+            if (!gpsIsActive && !gpsSwitchedOff()) {
+                while (gpsSerial.available() > 0) gpsSerial.read();     // received before it was turned off: it would look like a new position
                 POWER_Utils::activateGPS();
                 gpsShouldSleep = false;
                 gpsWakeUpTime  = max(1UL, millis());
@@ -73,9 +100,37 @@ namespace SLEEP_Utils {
             Serial.printf("GPS POSITION after %.1f s\n", (millis() - gpsWakeUpTime) / 1000.0);
             gpsWakeUpTime = 0;
         }
-        if (gpsShouldSleep) {
-            gpsSleep();
-        }
+        #ifdef TTGO_T_DECK_PRO
+            if (loraIsOff) gpsShouldSleep = false;      // GPS Eco Mode follows the beacons, and there are none
+        #endif
+        #ifdef HAS_GPS_CTRL
+            if (gpsShouldSleep) {
+                gpsSleep();
+            }
+        #endif
+    }
+
+    void checkGPSSwitch() {
+        #ifdef HAS_GPS_SWITCH
+            if (disableGPS) return;
+            const bool isOff = digitalRead(GPS_SWITCH_PIN) == LOW;
+            if (isOff == gpsSwitchIsOff) {
+                gpsSwitchTime = millis();
+            } else if (millis() - gpsSwitchTime > GPS_SWITCH_DEBOUNCE) {
+                gpsSwitchIsOff = isOff;
+                if (isOff) {
+                    gpsSleep();
+                    sendUpdate = false;
+                } else {
+                    gpsWakeUp();
+                }
+                displayShow("  GPS", "", isOff ? "      GPS OFF" : "      GPS ON", 1500);
+            }
+            if (gpsSwitchIsOff && sendUpdate) {         // asked with the button: it does not wait until the switch is on again
+                sendUpdate = false;
+                displayShow("  GPS", "      GPS OFF", " No position to send", 1500);
+            }
+        #endif
     }
 
 }

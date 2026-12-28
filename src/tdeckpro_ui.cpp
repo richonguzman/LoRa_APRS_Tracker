@@ -68,6 +68,7 @@
 #define TEST_BOX            30
 #define SLEEP_CLEAN_TIME    (24 * 60 * 60 * 1000UL)     // the sleeping screen can stay for days
 #define GPS_WINDOW_MAX      1500        // max time awake waiting for a fresh GPS position
+#define GPS_READ_INTERVAL   30000       // between GPS reads while the board sleeps
 #define GPS_ECO_INTERVAL    10000       // max between GPS reads in Eco Mode: the sooner it has a position the sooner it is off
 #define GPS_MAX_AGE         10000       // for the beacon with comment
 
@@ -101,6 +102,8 @@ extern bool                     transmitFlag;
 extern String                   versionNumber;
 extern String                   versionDate;
 extern std::vector<String>      loadedAPRSMessages;
+extern std::vector<String>      outputMessagesBuffer;
+extern std::vector<String>      outputAckRequestBuffer;
 extern const char*              symbolArray[];
 extern int                      symbolArraySize;
 extern const uint8_t            *symbolsAPRS[];
@@ -173,12 +176,11 @@ struct Confirm {
 
 const uint16_t  sleepTimes[]        = {30, 60, 300, 0};         // seconds, 0 = never
 const char*     sleepNames[]        = {"30 s", "1 min", "5 min", "Never"};
-const uint8_t   gpsIntervals[]      = {10, 30, 60};             // seconds
 
 Preferences     preferences;
 bool            vibration           = true;
 uint8_t         sleepIndex          = 0;
-uint8_t         gpsIntervalIndex    = 1;
+bool            loraIsOff           = false;            // Board Settings: the radio sleeps, nothing is sent or received
 
 bool            asleep              = false;
 uint32_t        lastActivity        = 0;
@@ -496,7 +498,11 @@ namespace EPAPER_UI {
         return APRSPacketLib::checkNocall(currentBeacon->callsign);
     }
 
-    bool callsignReady() {                          // warns if there is no callsign to transmit
+    bool readyToSend() {                            // warns if LoRa is off or there is no callsign to transmit
+        if (loraIsOff) {
+            toast("LoRa is off: turn it on in Board Settings");
+            return false;
+        }
         if (!callsignMissing()) return true;
         toast("Set your callsign first: LoRa APRS > Menu > Configuration");
         return false;
@@ -553,7 +559,7 @@ namespace EPAPER_UI {
         }
         button(MARGIN, 100, SCREEN_W - 2 * MARGIN, 26, "Board Settings", []() { go(SCREEN_SETTINGS); });
         const int messages = MSG_Utils::getNumAPRSMessages();
-        tile(0, 0, "LoRa APRS", "Tracker", messages == 0 ? String("") : String(messages) + (messages == 1 ? " msg" : " msgs"), SCREEN_APRS);
+        tile(0, 0, "LoRa APRS", "Tracker", loraIsOff ? String("LoRa OFF") : messages == 0 ? String("") : String(messages) + (messages == 1 ? " msg" : " msgs"), SCREEN_APRS);
         tile(1, 0, "MAPs?", "soon", "", SCREEN_APP2);
         tile(0, 1, "E-Pub", "Reader", "soon", SCREEN_APP3);
         tile(1, 1, "App 4", "soon", "", SCREEN_APP4);
@@ -563,7 +569,7 @@ namespace EPAPER_UI {
     void drawPlaceholder(const String& title) {
         header(title, true);
         centered("Coming soon", 150, FONT_BIG);
-        centered("APRS keeps running", 185, FONT_TEXT);
+        centered(loraIsOff ? "LoRa is off" : "APRS keeps running", 185, FONT_TEXT);
     }
 
     void openWebConfig() {
@@ -579,6 +585,32 @@ namespace EPAPER_UI {
         });
     }
 
+    void sleepLoRa() {
+        loraIsOff       = false;
+        LoRa_Utils::sleepRadio();
+        operationDone   = false;
+        transmitFlag    = false;
+        loraIsOff       = true;
+    }
+
+    void setLoRa(bool on) {                 // it stays like this after a restart
+        preferences.putBool("loraOff", !on);
+        if (on) {
+            loraIsOff       = false;
+            LoRa_Utils::setup();            // same steps as when the board starts
+            transmitFlag    = true;
+            operationDone   = true;         // the main loop starts to listen
+        } else {
+            closeWinlinkSession();
+            outputMessagesBuffer.clear();
+            outputAckRequestBuffer.clear();
+            sleepLoRa();
+            SLEEP_Utils::gpsWakeUp();       // GPS Eco Mode needs beacons to turn it on again
+        }
+        logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "TDeckPro", "LoRa %s", on ? "on" : "off");
+        needsDraw = true;
+    }
+
     void drawSettings() {
         header("Board Settings", true);
         list({
@@ -589,10 +621,15 @@ namespace EPAPER_UI {
                     restart("GPS changed");
                 });
             }},
-            {"GPS check asleep", String(gpsIntervals[gpsIntervalIndex]) + " s", []() {
-                gpsIntervalIndex = (gpsIntervalIndex + 1) % sizeof(gpsIntervals);
-                preferences.putUChar("gpsInterval", gpsIntervalIndex);
-                needsDraw = true;
+            {"LoRa", loraIsOff ? "Off" : "On", []() {
+                if (loraIsOff) {
+                    setLoRa(true);
+                } else {
+                    askConfirm("LoRa", "Turn LoRa off? No beacons and no messages, not even the pending ones.", []() {
+                        setLoRa(false);
+                        go(SCREEN_SETTINGS);
+                    });
+                }
             }},
             {"Sleep after", sleepNames[sleepIndex], []() {
                 sleepIndex = (sleepIndex + 1) % (sizeof(sleepTimes) / sizeof(sleepTimes[0]));
@@ -618,7 +655,7 @@ namespace EPAPER_UI {
     }
 
     void sendBeacon() {
-        if (!callsignReady()) return;
+        if (!readyToSend()) return;
         if (disableGPS) {
             toast("GPS is off: no position to send");
             return;
@@ -664,7 +701,7 @@ namespace EPAPER_UI {
         canvas.drawFastHLine(MARGIN, 176, SCREEN_W - 2 * MARGIN, BLACK_);
         const char* names[]     = {"LoRa", "Last Rx", "Last Tx"};
         const String values[]   = {
-            "F" + String(loraIndex + 1) + "  " + String(currentLoRaType->frequency / 1000000.0, 3),
+            loraIsOff ? String("OFF") : "F" + String(loraIndex + 1) + "  " + String(currentLoRaType->frequency / 1000000.0, 3),
             MSG_Utils::getLastHeardTracker(),
             winlinkStatus != 0 ? String("paused: Winlink") : lastTxTime == 0 ? String("---") : String((millis() - lastTxTime) / 60000) + " min ago"
         };
@@ -810,6 +847,7 @@ namespace EPAPER_UI {
         openChoice("Profile", names, myBeaconsIndex, [](int index) {
             myBeaconsIndex  = index;
             currentBeacon   = &Config.beacons[myBeaconsIndex];
+            if (!currentBeacon->gpsEcoMode) SLEEP_Utils::gpsWakeUp();      // the profile before could have it asleep
             STATION_Utils::saveIndex(0, myBeaconsIndex);
             beaconChanged();
         });
@@ -1145,7 +1183,7 @@ namespace EPAPER_UI {
     }
 
     void writeMessage() {
-        if (!callsignReady()) return;
+        if (!readyToSend()) return;
         openEditor({"Write message", "To (callsign)", "", 9, EDITOR_CALLSIGN, "Next", SCREEN_MESSAGES, [](const String& value) {
             sendMessageTo(value, SCREEN_MESSAGES);
         }});
@@ -1211,13 +1249,13 @@ namespace EPAPER_UI {
         canvas.drawFastHLine(MARGIN, 68, SCREEN_W - 2 * MARGIN, BLACK_);
         wrappedText(body, MARGIN, 86, SCREEN_W - 2 * MARGIN, 22, 8, FONT_TEXT);
         enterAction = [sender]() {
-            if (callsignReady()) sendMessageTo(sender, SCREEN_MESSAGE);
+            if (readyToSend()) sendMessageTo(sender, SCREEN_MESSAGE);
         };
         button(MARGIN, 276, SCREEN_W - 2 * MARGIN, 38, "Reply", enterAction, true);
     }
 
     void thursdayMessage(const String& title, const String& station, const String& prefix) {
-        if (!callsignReady()) return;
+        if (!readyToSend()) return;
         openEditor({title, "Message", "Happy #APRSThursday from LoRa Tracker 73!", APRS_MSG_MAX - prefix.length(), EDITOR_TEXT, "Send", SCREEN_THURSDAY, [station, prefix](const String& value) {
             MSG_Utils::addToOutputBuffer(0, station, prefix + value);
             go(SCREEN_THURSDAY);
@@ -1226,7 +1264,7 @@ namespace EPAPER_UI {
     }
 
     void thursdayCommand(const String& command, const String& notice) {
-        if (!callsignReady()) return;
+        if (!readyToSend()) return;
         MSG_Utils::addToOutputBuffer(0, "ANSRVR", command);
         toast(notice);
     }
@@ -1315,7 +1353,7 @@ namespace EPAPER_UI {
         if (station.status != "") wrappedText(station.status, MARGIN, y, SCREEN_W - 2 * MARGIN, 18, both ? 1 : 2, FONT_TEXT);
         const String callsign = selectedStation;
         enterAction = [callsign]() {
-            if (callsignReady()) sendMessageTo(callsign, SCREEN_STATION);
+            if (readyToSend()) sendMessageTo(callsign, SCREEN_STATION);
         };
         button(MARGIN, 285, SCREEN_W - 2 * MARGIN, 31, "Send message", enterAction, true);
     }
@@ -1325,7 +1363,7 @@ namespace EPAPER_UI {
     const char* const reportNames[REPORT_COUNT] = {"Weather", "Hospital", "Police", "Fire station"};
 
     void requestSelectedReport() {
-        if (!callsignReady()) return;
+        if (!readyToSend()) return;
         const String problem = requestReport(selectedReport);
         if (problem != "") toast(problem);
         needsDraw = true;
@@ -1370,7 +1408,7 @@ namespace EPAPER_UI {
     // ------------------------------------------------------------ extras
 
     void sendEmailWithGPS() {
-        if (!callsignReady()) return;
+        if (!readyToSend()) return;
         if (Config.email == "") {
             toast("Set your email first: Configuration > Mail");
         } else if (botBusy()) {
@@ -1383,7 +1421,7 @@ namespace EPAPER_UI {
     }
 
     bool positionReady() {
-        if (!callsignReady()) return false;
+        if (!readyToSend()) return false;
         if (!disableGPS && gps.location.isValid() && gps.location.age() < GPS_MAX_AGE) return true;
         toast(disableGPS ? "GPS is off: no position to send" : gpsIsActive ? "No GPS position yet" : "GPS was sleeping: try again when it has a position");
         SLEEP_Utils::gpsWakeUp();
@@ -1427,7 +1465,7 @@ namespace EPAPER_UI {
     }
 
     void startWinlinkLogin() {
-        if (!callsignReady()) return;
+        if (!readyToSend()) return;
         if (!winlinkPasswordSet()) {
             toast("Set your Winlink password first: Configuration > Mail");
             return;
@@ -1953,7 +1991,7 @@ namespace EPAPER_UI {
             text(String(messages) + " saved", SCREEN_W - MARGIN, 134, FONT_TEXT, lgfx::textdatum_t::middle_right);
             wrappedText(body, MARGIN, 158, SCREEN_W - 2 * MARGIN, 20, 5, FONT_TEXT);
         }
-        centered("(Sleeping, LoRa listening)", 284, FONT_TEXT);
+        centered(loraIsOff ? "(Sleeping, LoRa is OFF)" : "(Sleeping, LoRa listening)", 284, FONT_TEXT);
         centered("Press a key or touch to wake", 306, FONT_TEXT);
         present(true);
         lastSleepDraw = millis();
@@ -1968,7 +2006,7 @@ namespace EPAPER_UI {
         TDeckPro_Input::discard(true);
         sleepStart      = millis();
         setCpuFrequencyMhz(80);
-        nextGpsRead     = millis() + gpsIntervals[gpsIntervalIndex] * 1000;
+        nextGpsRead     = millis() + GPS_READ_INTERVAL;
         gpsWindowOpen   = false;
         lastUsbCheck    = 0;
     }
@@ -1998,7 +2036,7 @@ namespace EPAPER_UI {
         preferences.begin("tdeckpro", false);
         vibration           = preferences.getBool("vibration", true);
         sleepIndex          = min<uint8_t>(preferences.getUChar("sleep", 0), sizeof(sleepTimes) / sizeof(sleepTimes[0]) - 1);
-        gpsIntervalIndex    = min<uint8_t>(preferences.getUChar("gpsInterval", 1), sizeof(gpsIntervals) - 1);
+        loraIsOff           = preferences.getBool("loraOff", false);
         panel = new GxEPD2_310_GDEQ031T10(EPD_CS, EPD_DC, TDeckPro_Board::isV11() ? EPD_RST_V11 : -1, EPD_BUSY);
         panel->selectSPI(SPI, SPISettings(4000000, MSBFIRST, SPI_MODE0));       // same bus as LoRa
         panel->init(0, true, 20, false);
@@ -2015,6 +2053,7 @@ namespace EPAPER_UI {
     void start() {
         uiStarted       = true;
         currentBeacon   = &Config.beacons[myBeaconsIndex];
+        if (loraIsOff) sleepLoRa();
         knownMessages   = MSG_Utils::getNumAPRSMessages();
         knownMails      = MSG_Utils::getNumWLNKMails();
         BATTERY_Utils::monitor();
@@ -2101,8 +2140,7 @@ namespace EPAPER_UI {
             return;
         }
 
-        uint32_t interval = gpsIntervals[gpsIntervalIndex] * 1000;
-        if (currentBeacon->gpsEcoMode) interval = min(interval, (uint32_t)GPS_ECO_INTERVAL);
+        const uint32_t interval = currentBeacon->gpsEcoMode && !loraIsOff ? GPS_ECO_INTERVAL : GPS_READ_INTERVAL;
         if (!disableGPS && !gpsWindowOpen && (int32_t)(millis() - nextGpsRead) >= 0) {
             gpsWindowOpen   = true;
             gpsWindowStart  = millis();
@@ -2114,7 +2152,7 @@ namespace EPAPER_UI {
             gpsWindowOpen   = false;
             nextGpsRead     = gpsWindowStart + interval;
         }
-        int32_t sleepTime = disableGPS ? interval : (int32_t)(nextGpsRead - millis());
+        int32_t sleepTime = disableGPS ? (int32_t)interval : (int32_t)(nextGpsRead - millis());
         if (MSG_Utils::hasAcksPending()) sleepTime = min(sleepTime, (int32_t)10000);
         if (sleepTime < 20) return;
         if (TDeckPro_Board::lightSleep(sleepTime)) wake();

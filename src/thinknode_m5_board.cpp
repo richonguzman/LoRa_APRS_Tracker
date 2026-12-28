@@ -67,6 +67,7 @@ namespace ThinkNodeM5_Board {
         // GPIO19 and 20 start as the native USB: give them to the GPS
         CLEAR_PERI_REG_MASK(USB_SERIAL_JTAG_CONF0_REG, USB_SERIAL_JTAG_USB_PAD_ENABLE);
 
+        pinMode(GPS_SWITCH_PIN, INPUT);
         if (thinkNodeM5v2) {
             pinMode(GPS_RESET_PIN, OUTPUT);
             digitalWrite(GPS_RESET_PIN, LOW);
@@ -126,6 +127,12 @@ namespace ThinkNodeM5_Board {
 
     void toggleBacklight() {
         setBacklight(!backlightOn);
+    }
+
+    void gpsPower(bool on) {
+        // v1.0: standby of the L76K, it keeps its memory for a hot start.
+        // v2.0: the AG3352 needs other steps (not tested yet), so it stays on and it is only not used
+        if (!thinkNodeM5v2) digitalWrite(GPS_STANDBY_PIN, on ? HIGH : LOW);
     }
 
     void prepareDeepSleep() {

@@ -223,7 +223,7 @@ namespace GPS_Utils {
     }
 
     void setDateFromData() {
-        if (!gps.time.isValid()) return;
+        if (!gps.time.isValid() || !gps.time.isUpdated()) return;       // only a new time: after GPS Eco Mode the last one is minutes old
         if (gps.date.isValid() && gps.date.year() >= 2026 && gps.date.year() < 2080) {
             setTime(gps.time.hour(), gps.time.minute(), gps.time.second(), gps.date.day(), gps.date.month(), gps.date.year());
         } else {
