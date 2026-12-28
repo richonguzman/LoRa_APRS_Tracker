@@ -230,12 +230,10 @@ const uint8_t   lightLevels[]       = {0, 20, 90, 255};
 const char*     lightNames[]        = {"Off", "Low", "Mid", "Max"};
 const uint16_t  sleepTimes[]        = {30, 60, 300, 0};         // seconds, 0 = never
 const char*     sleepNames[]        = {"30 s", "1 min", "5 min", "Never"};
-const uint8_t   gpsIntervals[]      = {10, 30, 60};             // seconds
 
 Preferences     preferences;
 uint8_t         lightIndex          = 0;
 uint8_t         sleepIndex          = 0;
-uint8_t         gpsIntervalIndex    = 1;
 
 bool            uiStarted           = false;
 Screen          screen              = SCREEN_LAUNCHER;
@@ -568,12 +566,6 @@ namespace EPAPER_UI {
                 Config.writeFile();
                 restart("GPS changed");
             });
-        });
-        y += rowH;
-        row(y, rowH, "GPS check while asleep", String(gpsIntervals[gpsIntervalIndex]) + " s", []() {
-            gpsIntervalIndex = (gpsIntervalIndex + 1) % sizeof(gpsIntervals);
-            preferences.putUChar("gpsInterval", gpsIntervalIndex);
-            drawScreen();
         });
         y += rowH;
         row(y, rowH, "Sleep after", sleepNames[sleepIndex], []() {
@@ -2084,7 +2076,7 @@ namespace EPAPER_UI {
         loadMessages();
         drawSleepScreen();
         setCpuFrequencyMhz(80);
-        nextGpsRead     = millis() + gpsIntervals[gpsIntervalIndex] * 1000;
+        nextGpsRead     = millis() + GPS_READ_INTERVAL;
         gpsWindowOpen   = false;
         lastUsbCheck    = 0;
     }
@@ -2114,7 +2106,6 @@ namespace EPAPER_UI {
             return;
         }
 
-        const uint32_t interval = gpsIntervals[gpsIntervalIndex] * 1000;
         if (!disableGPS && !gpsWindowOpen && (int32_t)(millis() - nextGpsRead) >= 0) {
             gpsWindowOpen   = true;
             gpsWindowStart  = millis();
@@ -2124,11 +2115,12 @@ namespace EPAPER_UI {
             bool fresh = gps.location.isValid() && gps.location.age() + 250 < windowTime && gps.location.age() > 200;
             if (!fresh && windowTime < GPS_WINDOW_MAX) return;
             gpsWindowOpen   = false;
-            nextGpsRead     = gpsWindowStart + interval;
+            nextGpsRead     = nextGpsReadTime(gpsWindowStart);
         }
-        int32_t sleepTime = disableGPS ? interval : (int32_t)(nextGpsRead - millis());
+        int32_t sleepTime = disableGPS ? GPS_READ_INTERVAL : (int32_t)(nextGpsRead - millis());
         if (MSG_Utils::hasAcksPending()) sleepTime = min(sleepTime, (int32_t)10000);
         if (sleepTime < 20) return;
+        (void)gps.location.lat();       // already used: after sleeping only a new position can be sent
         T5S3_Board::lightSleep(sleepTime);
     }
 
@@ -2138,7 +2130,6 @@ namespace EPAPER_UI {
         preferences.begin("epaper", false);
         lightIndex          = min<uint8_t>(preferences.getUChar("light", 0), sizeof(lightLevels) - 1);
         sleepIndex          = min<uint8_t>(preferences.getUChar("sleep", 0), sizeof(sleepTimes) / sizeof(sleepTimes[0]) - 1);
-        gpsIntervalIndex    = min<uint8_t>(preferences.getUChar("gpsInterval", 1), sizeof(gpsIntervals) - 1);
 
         epdReady = epd.init_without_reset(false);
         pinMode(BOARD_SDCARD_CS, OUTPUT);           // it was the "free" pin for the panel driver

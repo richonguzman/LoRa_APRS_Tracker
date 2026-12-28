@@ -24,6 +24,7 @@
 #include <vector>
 
 #define HEARD_STATIONS_MAX  10
+#define GPS_READ_INTERVAL   30000       // between GPS reads while the board sleeps
 
 
 // Heard stations, reports, Winlink and extras: same data for the screens of the T5S3 E-Paper and the T-Deck Pro
@@ -70,6 +71,7 @@ extern Mail     mail;
 
 namespace EPAPER_Data {
 
+    uint32_t    nextGpsReadTime(uint32_t lastRead);     // while the board sleeps
     void        addStation(const APRSPacket& packet);
     String      elapsed(uint32_t since);
     String      heardAgo(const HeardStation& station);

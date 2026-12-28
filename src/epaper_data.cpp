@@ -33,6 +33,8 @@ extern Configuration        Config;
 extern Beacon               *currentBeacon;
 extern bool                 sendStandingUpdate;
 extern uint8_t              winlinkStatus;
+extern bool                 sendUpdate;
+extern uint32_t             lastTxTime;
 extern uint32_t             lastChallengeTime;
 extern std::vector<String>  loadedWLNKMails;
 
@@ -53,6 +55,16 @@ Mail            mail;
 
 
 namespace EPAPER_Data {
+
+    // ------------------------------------------------------------ sleep
+
+    uint32_t nextGpsReadTime(uint32_t lastRead) {
+        if (!currentBeacon->smartBeaconActive && !sendUpdate && gps.location.isValid()) {      // fixed beacon: nothing to check until it is time to send it
+            const uint32_t beaconTime = lastTxTime + Config.nonSmartBeaconRate * 60 * 1000 + 20;
+            if ((int32_t)(beaconTime - millis()) > 0) return beaconTime;
+        }
+        return lastRead + GPS_READ_INTERVAL;
+    }
 
     // ------------------------------------------------------------ heard stations
 

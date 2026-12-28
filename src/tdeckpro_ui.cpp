@@ -68,7 +68,6 @@
 #define TEST_BOX            30
 #define SLEEP_CLEAN_TIME    (24 * 60 * 60 * 1000UL)     // the sleeping screen can stay for days
 #define GPS_WINDOW_MAX      1500        // max time awake waiting for a fresh GPS position
-#define GPS_READ_INTERVAL   30000       // between GPS reads while the board sleeps
 #define GPS_ECO_INTERVAL    10000       // max between GPS reads in Eco Mode: the sooner it has a position the sooner it is off
 #define GPS_MAX_AGE         10000       // for the beacon with comment
 
@@ -2140,7 +2139,7 @@ namespace EPAPER_UI {
             return;
         }
 
-        const uint32_t interval = currentBeacon->gpsEcoMode && !loraIsOff ? GPS_ECO_INTERVAL : GPS_READ_INTERVAL;
+        const bool ecoSearch = currentBeacon->gpsEcoMode && !loraIsOff;
         if (!disableGPS && !gpsWindowOpen && (int32_t)(millis() - nextGpsRead) >= 0) {
             gpsWindowOpen   = true;
             gpsWindowStart  = millis();
@@ -2150,11 +2149,12 @@ namespace EPAPER_UI {
             const bool fresh = gps.location.isValid() && gps.location.age() + 250 < windowTime && gps.location.age() > 200;
             if (!fresh && windowTime < GPS_WINDOW_MAX) return;
             gpsWindowOpen   = false;
-            nextGpsRead     = gpsWindowStart + interval;
+            nextGpsRead     = ecoSearch ? gpsWindowStart + GPS_ECO_INTERVAL : nextGpsReadTime(gpsWindowStart);
         }
-        int32_t sleepTime = disableGPS ? (int32_t)interval : (int32_t)(nextGpsRead - millis());
+        int32_t sleepTime = disableGPS ? GPS_READ_INTERVAL : (int32_t)(nextGpsRead - millis());
         if (MSG_Utils::hasAcksPending()) sleepTime = min(sleepTime, (int32_t)10000);
         if (sleepTime < 20) return;
+        (void)gps.location.lat();       // already used: after sleeping only a new position can be sent
         if (TDeckPro_Board::lightSleep(sleepTime)) wake();
     }
 
