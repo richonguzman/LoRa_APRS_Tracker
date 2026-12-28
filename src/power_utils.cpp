@@ -73,6 +73,9 @@ extern  bool                            gpsIsActive;
 
 bool    pmuInterrupt;
 bool    disableGPS;
+#ifdef TTGO_T_Beam_S3_SUPREME_V3
+    bool    gpsHasStandby   = false;        // L76K found: it sleeps with its pin instead of losing its power
+#endif
 
 String  batteryChargeDischargeCurrent    = "";
 
@@ -210,6 +213,9 @@ namespace POWER_Utils {
         #ifdef THINKNODE_M5
             ThinkNodeM5_Board::gpsPower(true);
         #endif
+        #ifdef TTGO_T_Beam_S3_SUPREME_V3
+            if (gpsHasStandby) digitalWrite(GPS_WAKEUP, HIGH);
+        #endif
         #ifdef TTGO_T_BEAM_1W
             pinMode(GPS_PPS, INPUT);
             digitalWrite(GPS_WAKEUP, HIGH);
@@ -226,7 +232,13 @@ namespace POWER_Utils {
         #endif
 
         #ifdef HAS_AXP2101
-            #if defined(TTGO_T_Beam_S3_SUPREME_V3) || defined(TTGO_T_BEAM_BPF)
+            #if defined(TTGO_T_Beam_S3_SUPREME_V3)
+                if (gpsHasStandby) {
+                    digitalWrite(GPS_WAKEUP, LOW);
+                } else {
+                    PMU.disableALDO4();
+                }
+            #elif defined(TTGO_T_BEAM_BPF)
                 PMU.disableALDO4();
             #else
                 PMU.disableALDO3();

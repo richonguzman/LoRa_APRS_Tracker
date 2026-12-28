@@ -45,6 +45,7 @@
     #define HAS_GPS_CTRL
     #define GPS_RX              8
     #define GPS_TX              9
+    #define GPS_WAKEUP          7   // only the version with L76K: LOW = standby. The other one has a u-blox M10
 
     //  OTHER
     #define BUTTON_PIN          0

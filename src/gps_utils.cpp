@@ -59,6 +59,9 @@ extern double               lastTxLng;
 extern double               lastTxDistance;
 extern uint32_t             lastTx;
 extern bool                 disableGPS;
+#ifdef TTGO_T_Beam_S3_SUPREME_V3
+    extern bool             gpsHasStandby;
+#endif
 extern bool                 gpsShouldSleep;
 extern SmartBeaconValues    currentSmartBeaconValues;
 extern bool                 bluetoothActive;
@@ -146,6 +149,27 @@ namespace GPS_Utils {
         return 0;
     }
 
+    #ifdef TTGO_T_Beam_S3_SUPREME_V3
+        bool isL76K() {                     // asks for its firmware version, a u-blox does not know this sentence
+            String line = "";
+            for (int i = 0; i < 2; i++) {
+                gpsSerial.print("$PCAS06,0*1B\r\n");
+                const uint32_t start = millis();
+                while (millis() - start < 500) {
+                    if (gpsSerial.available() == 0) {
+                        delay(5);
+                        continue;
+                    }
+                    const char c = gpsSerial.read();
+                    if (c == '$') line = "";
+                    if (line.length() < 30) line += c;
+                    if (line.startsWith("$GPTXT,01,01,02,SW=")) return true;
+                }
+            }
+            return false;
+        }
+    #endif
+
     void setup() {
         if (disableGPS) {
             logger.log(logging::LoggerLevel::LOGGER_LEVEL_WARN, "Main", "GPS disabled");
@@ -173,6 +197,14 @@ namespace GPS_Utils {
             #endif
             gpsSerial.begin(GPS_BAUD, SERIAL_8N1, GPS_TX, GPS_RX);
         }
+        #ifdef TTGO_T_Beam_S3_SUPREME_V3
+            if (isL76K()) {
+                pinMode(GPS_WAKEUP, OUTPUT);
+                digitalWrite(GPS_WAKEUP, HIGH);
+                gpsHasStandby = true;
+            }
+            logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "GPS", "%s", gpsHasStandby ? "L76K: Eco Mode with standby" : "u-blox / other: Eco Mode turns it off");
+        #endif
     }
 
     void calculateDistanceCourse(const String& callsign, double checkpointLatitude, double checkPointLongitude) {
