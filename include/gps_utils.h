@@ -38,6 +38,9 @@ namespace GPS_Utils {
     void    calculateDistanceTraveled();
     void    calculateHeadingDelta(int speed);
     void    checkStartUpFrames();
+    #ifdef THINKNODE_M5
+        void resetIfSilent();       // after GPS Eco Mode or its switch it can wake up stuck
+    #endif
     String  getCardinalDirection(float course);
 
 }

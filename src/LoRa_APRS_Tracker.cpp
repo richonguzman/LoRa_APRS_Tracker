@@ -73,7 +73,7 @@ ____________________________________________________________________*/
 #endif
 
 
-String      versionDate             = "2026-12-28";
+String      versionDate             = "2026-12-29";
 String      versionNumber           = "4.0.3";
 Configuration                       Config;
 HardwareSerial                      gpsSerial(1);
@@ -269,6 +269,9 @@ void loop() {
     SLEEP_Utils::checkGPSSwitch();
     if (gpsIsActive) {
         GPS_Utils::getData();
+        #ifdef THINKNODE_M5
+            GPS_Utils::resetIfSilent();
+        #endif
         bool gps_time_update = gps.time.isUpdated();
         bool gps_loc_update  = gps.location.isUpdated();
         GPS_Utils::setDateFromData();

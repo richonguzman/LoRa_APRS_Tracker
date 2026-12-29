@@ -44,6 +44,8 @@
 
 #define GPS_BAUD_FILE           "/gps_baud.dat"
 #define GPS_BAUD_PROBE_TIME_MS  1500
+#define GPS_MAX_SILENCE         5000    // ms on without sending anything (it sends every second)
+#define GPS_RESET_RETRY         30000   // if the reset did not work
 #define NMEA_MAX_LENGTH         120     // NMEA standard is 82, some proprietary sentences are longer
 const uint32_t gpsBaudRates[] = {9600, 115200, 38400, 4800, 57600};     // most common first
 
@@ -400,6 +402,30 @@ namespace GPS_Utils {
             displayShow("ERROR", "No GPS frames!", "Reset the GPS Chip", 2000);
         }
     }
+
+    #ifdef THINKNODE_M5
+        void resetIfSilent() {
+            if (disableGPS || thinkNodeM5v2) return;        // v2.0: not tested yet
+            static uint32_t lastChars       = 0;
+            static uint32_t lastCharsTime   = millis();
+            static uint32_t maxSilence      = GPS_MAX_SILENCE;
+
+            if (gps.charsProcessed() != lastChars) {        // without a fix it also sends frames
+                lastChars       = gps.charsProcessed();
+                lastCharsTime   = millis();
+                maxSilence      = GPS_MAX_SILENCE;
+                return;
+            }
+            uint32_t silence = millis() - lastCharsTime;
+            if (gpsWakeUpTime != 0) silence = min(silence, (uint32_t)(millis() - gpsWakeUpTime));    // it was sleeping before
+            if (silence < maxSilence || digitalRead(GPS_SWITCH_PIN) == LOW) return;
+
+            logger.log(logging::LoggerLevel::LOGGER_LEVEL_WARN, "GPS", "No data for %u s: reset", silence / 1000);
+            ThinkNodeM5_Board::gpsBegin();
+            lastCharsTime   = millis();
+            maxSilence      = GPS_RESET_RETRY;
+        }
+    #endif
 
     String getHumanBearing(const String& left, const String& center, const String& right) {
         String bearing = ">.";
