@@ -39,7 +39,6 @@ public:
     String  comment;
     bool    smartBeaconActive;
     byte    smartBeaconSetting;
-    bool    gpsEcoMode;
     uint8_t ecoMode;                // 0: all EcoModes off, 1: GPS EcoMode, 2: GPS + Board EcoMode (BT/BLE disabled)
     String  profileLabel;
     String  status;

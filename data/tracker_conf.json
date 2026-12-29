@@ -2,7 +2,6 @@
 	"beacons": [
 		{
 			"callsign": "NOCALL-7",
-			"gpsEcoMode": false,
 			"ecoMode": 0,
 			"symbol": "[",
 			"overlay": "/",
@@ -16,7 +15,6 @@
 		},
 		{
 			"callsign": "NOCALL-7",
-			"gpsEcoMode": false,
 			"ecoMode": 0,
 			"symbol": ">",
 			"overlay": "/",
@@ -30,7 +28,6 @@
 		},
 		{
 			"callsign": "NOCALL-7",
-			"gpsEcoMode": false,
 			"ecoMode": 0,
 			"symbol": "b",
 			"overlay": "/",

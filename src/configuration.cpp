@@ -36,7 +36,6 @@ void addDefaultBeacons(std::vector<Beacon>& beacons) {
         beacon.comment              = "";
         beacon.smartBeaconActive    = true;
         beacon.smartBeaconSetting   = 0;
-        beacon.gpsEcoMode           = false;
         beacon.ecoMode              = 0;
         beacon.profileLabel         = "";
         beacon.status               = "";
@@ -103,7 +102,6 @@ bool Configuration::writeFile() {
             data["beacons"][i]["comment"]               = beacons[i].comment;
             data["beacons"][i]["smartBeaconActive"]     = beacons[i].smartBeaconActive;
             data["beacons"][i]["smartBeaconSetting"]    = beacons[i].smartBeaconSetting;
-            data["beacons"][i]["gpsEcoMode"]            = beacons[i].gpsEcoMode;
             data["beacons"][i]["ecoMode"]               = beacons[i].ecoMode;
             data["beacons"][i]["profileLabel"]          = beacons[i].profileLabel;
             data["beacons"][i]["status"]                = beacons[i].status;
@@ -223,7 +221,6 @@ bool Configuration::readFile() {
                 BeaconsArray[i]["status"].isNull() ||
                 BeaconsArray[i]["smartBeaconActive"].isNull() ||
                 BeaconsArray[i]["smartBeaconSetting"].isNull() ||
-                BeaconsArray[i]["gpsEcoMode"].isNull() ||
                 BeaconsArray[i]["ecoMode"].isNull() ||
                 BeaconsArray[i]["profileLabel"].isNull() ||
                 BeaconsArray[i]["ambiguityLevel"].isNull()) needsRewrite = true;
@@ -239,7 +236,6 @@ bool Configuration::readFile() {
             bcn.status                  = BeaconsArray[i]["status"] | "";
             bcn.smartBeaconActive       = BeaconsArray[i]["smartBeaconActive"] | true;
             bcn.smartBeaconSetting      = BeaconsArray[i]["smartBeaconSetting"] | 0;
-            bcn.gpsEcoMode              = BeaconsArray[i]["gpsEcoMode"] | false;
             bcn.ecoMode                 = BeaconsArray[i]["ecoMode"] | (uint8_t)0;
             if (bcn.ecoMode > 2) bcn.ecoMode = 0;       // unknown value: all EcoModes off
             bcn.profileLabel            = BeaconsArray[i]["profileLabel"] | "";
