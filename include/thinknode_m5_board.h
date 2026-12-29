@@ -24,6 +24,7 @@
 namespace ThinkNodeM5_Board {
 
     void begin();
+    void gpsBegin();                // it also resets the GPS
     void setBacklight(bool on);
     void toggleBacklight();
     void gpsPower(bool on);

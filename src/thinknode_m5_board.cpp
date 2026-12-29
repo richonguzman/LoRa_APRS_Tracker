@@ -83,10 +83,12 @@ namespace ThinkNodeM5_Board {
             digitalWrite(GPS_WAKEUP, LOW);
         } else {
             pinMode(GPS_CORE_EN_PIN, INPUT);
-            pinMode(GPS_RESET_PIN, OUTPUT);
-            digitalWrite(GPS_RESET_PIN, HIGH);
             pinMode(GPS_WAKEUP, OUTPUT);
             digitalWrite(GPS_WAKEUP, HIGH);
+            pinMode(GPS_RESET_PIN, OUTPUT);
+            digitalWrite(GPS_RESET_PIN, LOW);   // after a power off it can start stuck, without sending anything
+            delay(150);
+            digitalWrite(GPS_RESET_PIN, HIGH);
         }
     }
 
@@ -139,10 +141,10 @@ namespace ThinkNodeM5_Board {
         if (thinkNodeM5v2) {
             digitalWrite(GPS_WAKEUP, LOW);
             digitalWrite(GPS_CORE_EN_PIN, LOW);
-            for (gpio_num_t pin : gpsPins) {        // a driven pin would power the GPS from its inputs and leave it stuck
-                if (pin != (gpio_num_t)GPS_CORE_EN_PIN) rtc_gpio_isolate(pin);
-            }
             rtc_gpio_hold_en((gpio_num_t)GPS_CORE_EN_PIN);
+        }
+        for (gpio_num_t pin : gpsPins) {            // a driven pin would power the GPS from its inputs and leave it stuck
+            if (!thinkNodeM5v2 || pin != (gpio_num_t)GPS_CORE_EN_PIN) rtc_gpio_isolate(pin);
         }
         digitalWrite(BOARD_LORA_EN, LOW);
         expanderOutput = 0;

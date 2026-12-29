@@ -31,6 +31,9 @@
 #include "gps_utils.h"
 #include "display.h"
 #include "logger.h"
+#ifdef THINKNODE_M5
+    #include "thinknode_m5_board.h"
+#endif
 
 
 #ifdef GPS_BAUDRATE
@@ -63,6 +66,7 @@ extern bool                 disableGPS;
     extern bool             gpsHasStandby;
 #endif
 extern bool                 gpsShouldSleep;
+extern uint32_t             gpsWakeUpTime;
 extern SmartBeaconValues    currentSmartBeaconValues;
 extern bool                 bluetoothActive;
 extern bool                 bluetoothConnected;
@@ -263,6 +267,13 @@ namespace GPS_Utils {
             const uint32_t savedBaud = readSavedBaudRate();
         #endif
         uint32_t detectedBaud = detectBaudRate();
+        #ifdef THINKNODE_M5
+            if (detectedBaud == 0 && digitalRead(GPS_SWITCH_PIN) == HIGH) {     // with the switch off there is nothing to reset
+                logger.log(logging::LoggerLevel::LOGGER_LEVEL_WARN, "GPS", "No NMEA data found: reset and try again");
+                ThinkNodeM5_Board::gpsBegin();
+                detectedBaud = detectBaudRate();
+            }
+        #endif
         if (detectedBaud != 0) {
             logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "GPS", "Baud rate detected: %u", detectedBaud);
         } else {
@@ -382,7 +393,7 @@ namespace GPS_Utils {
 
     void checkStartUpFrames() {
         if (disableGPS) return;
-        if ((millis() > 10000 && gps.charsProcessed() < 10)) {
+        if ((millis() - gpsWakeUpTime > 10000 && gps.charsProcessed() < 10)) {
             logger.log(logging::LoggerLevel::LOGGER_LEVEL_ERROR, "GPS",
                         "No GPS frames detected! Try to reset the GPS Chip with this "
                         "firmware: https://github.com/richonguzman/TTGO_T_BEAM_GPS_RESET");
