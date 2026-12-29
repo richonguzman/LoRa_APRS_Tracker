@@ -141,17 +141,9 @@ namespace WEB_Utils {
             Config.beacons[i].status        = request->getParam("beacons." + String(i) + ".status", true)->value();
             Config.beacons[i].profileLabel  = request->getParam("beacons." + String(i) + ".profileLabel", true)->value();
 
-            String paramGpsEcoMode = "beacons." + String(i) + ".gpsEcoMode";
-            if (request->hasParam(paramGpsEcoMode, true)) {
-                String paramGpsEcoModeValue = request->getParam(paramGpsEcoMode, true)->value();
-                if (paramGpsEcoModeValue == "1") {
-                    Config.beacons[i].gpsEcoMode = true;
-                } else {
-                    Config.beacons[i].gpsEcoMode = false;
-                }
-            } else {
-                Config.beacons[i].gpsEcoMode = false;
-            }
+            int ecoMode = getParamIntSafe("beacons." + String(i) + ".ecoMode", Config.beacons[i].ecoMode);
+            Config.beacons[i].ecoMode = (ecoMode >= 0 && ecoMode <= 2) ? ecoMode : 0;
+
             String paramSmartBeaconActive = "beacons." + String(i) + ".smartBeaconActive";
             if (request->hasParam(paramSmartBeaconActive, true)) {
                 String paramSmartBeaconActiveValue = request->getParam(paramSmartBeaconActive, true)->value();

@@ -128,7 +128,7 @@ function loadSettings(settings) {
                     </div>
                 </div>
                 <div class="row g-2 mb-2">
-                    <div class="col-12 col-sm-6">
+                    <div class="col-12">
                         <div class="form-check form-switch">
                             <input 
                                 class="form-check-input" 
@@ -142,19 +142,13 @@ function loadSettings(settings) {
                             </label>
                         </div>
                     </div>
-                    <div class="col-12 col-sm-6">
-                        <div class="form-check form-switch">
-                            <input 
-                                class="form-check-input" 
-                                type="checkbox" 
-                                name="beacons.${index}.gpsEcoMode" 
-                                id="beacons.${index}.gpsEcoMode"
-                                value="1"
-                                ${beacons.gpsEcoMode ? 'checked' : ''}>
-                            <label class="form-check-label" for="beacons.${index}.gpsEcoMode">
-                                GPS Eco Mode
-                            </label>
-                        </div>
+                    <div class="col-12">
+                        <label for="beacons.${index}.ecoMode" class="form-label"><small>Eco Mode</small></label>
+                        <select name="beacons.${index}.ecoMode" id="beacons.${index}.ecoMode" class="form-control">
+                            <option value="0" ${!beacons.ecoMode ? 'selected' : ''}>Disabled</option>
+                            <option value="1" ${beacons.ecoMode == 1 ? 'selected' : ''}>GPS sleeps, LoRa listens</option>
+                            <option value="2" ${beacons.ecoMode == 2 ? 'selected' : ''}>GPS and Board sleep, LoRa listens (BT/BLE disabled)</option>
+                        </select>
                     </div>
                 </div>
                 <div class="row g-2 mb-2">

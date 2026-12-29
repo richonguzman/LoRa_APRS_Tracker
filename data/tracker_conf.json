@@ -3,6 +3,7 @@
 		{
 			"callsign": "NOCALL-7",
 			"gpsEcoMode": false,
+			"ecoMode": 0,
 			"symbol": "[",
 			"overlay": "/",
 			"micE": "",
@@ -16,6 +17,7 @@
 		{
 			"callsign": "NOCALL-7",
 			"gpsEcoMode": false,
+			"ecoMode": 0,
 			"symbol": ">",
 			"overlay": "/",
 			"micE": "",
@@ -29,6 +31,7 @@
 		{
 			"callsign": "NOCALL-7",
 			"gpsEcoMode": false,
+			"ecoMode": 0,
 			"symbol": "b",
 			"overlay": "/",
 			"micE": "",

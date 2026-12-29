@@ -365,7 +365,7 @@ namespace GPS_Utils {
                 sendUpdate = true;
                 sendStandingUpdate = false;
             } else {
-                if (currentBeacon->gpsEcoMode) {
+                if (currentBeacon->ecoMode == 1) {
                     //
                     Serial.print("minTxDistance not achieved : ");
                     Serial.println(lastTxDistance);

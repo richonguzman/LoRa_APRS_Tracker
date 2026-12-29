@@ -846,7 +846,7 @@ namespace EPAPER_UI {
         openChoice("Profile", names, myBeaconsIndex, [](int index) {
             myBeaconsIndex  = index;
             currentBeacon   = &Config.beacons[myBeaconsIndex];
-            if (!currentBeacon->gpsEcoMode) SLEEP_Utils::gpsWakeUp();      // the profile before could have it asleep
+            if (currentBeacon->ecoMode != 1) SLEEP_Utils::gpsWakeUp();      // the profile before could have it asleep
             STATION_Utils::saveIndex(0, myBeaconsIndex);
             beaconChanged();
         });
@@ -963,9 +963,11 @@ namespace EPAPER_UI {
                     saveConfig();
                 });
             }},
-            {"GPS Eco Mode",    onOff(currentBeacon->gpsEcoMode), []() {
-                toggle(&currentBeacon->gpsEcoMode);
-                if (currentBeacon->gpsEcoMode) {
+            {"GPS Eco Mode",    onOff(currentBeacon->ecoMode == 1), []() {
+                currentBeacon->ecoMode = currentBeacon->ecoMode == 1 ? 0 : 1;
+                needsDraw = true;
+                saveConfig();
+                if (currentBeacon->ecoMode == 1) {
                     toast("GPS is off between beacons: turns are not detected");
                 } else {
                     SLEEP_Utils::gpsWakeUp();
@@ -2140,7 +2142,7 @@ namespace EPAPER_UI {
             return;
         }
 
-        const bool ecoSearch = currentBeacon->gpsEcoMode && !loraIsOff;
+        const bool ecoSearch = currentBeacon->ecoMode == 1 && !loraIsOff;
         if (!disableGPS && !gpsWindowOpen && (int32_t)(millis() - nextGpsRead) >= 0) {
             gpsWindowOpen   = true;
             gpsWindowStart  = millis();
