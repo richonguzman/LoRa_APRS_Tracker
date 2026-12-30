@@ -64,10 +64,13 @@ uint32_t gpsWakeUpTime  = 0;        // 0 = not waiting for the first position
     #endif
     #define BOARD_AWAKE_TIME    10000       // ms awake after a button or a new message
     #define BOARD_SLEEP_MAX     60000       // ms, then it checks battery and pending work
+    #define LED_FLASH_ALIVE     50          // ms each time it wakes up, without new messages (as the T-Echo in LoRa_APRS_NRF52840_Tracker)
+    #define LED_FLASH_MESSAGE   1000        // ms each time it wakes up, with new messages
 
     extern bool         bluetoothActive;
     extern bool         operationDone;
     extern bool         transmitFlag;
+    extern bool         messageLed;
     extern int          menuDisplay;
     extern uint32_t     menuTime;
     #ifndef HAS_SMALL_EPAPER
@@ -203,7 +206,8 @@ namespace SLEEP_Utils {
             const uint32_t start    = millis();
             gpio_intr_disable(irqPin);                  // level wake up would fire the RadioLib interrupt nonstop
             if (!operationDone && digitalRead(RADIO_IRQ_PIN) == LOW) {
-                Serial.printf("BOARD SLEEPING (up to %u s)\n", (unsigned int)(milliseconds / 1000));
+                const bool ledFlash = milliseconds <= LED_FLASH_MESSAGE;       // too short to log it
+                if (!ledFlash) Serial.printf("BOARD SLEEPING (up to %u s)\n", (unsigned int)(milliseconds / 1000));
                 Serial.flush();
                 gpio_wakeup_enable(irqPin, GPIO_INTR_HIGH_LEVEL);
                 for (int pin : buttons) gpio_wakeup_enable((gpio_num_t)pin, GPIO_INTR_LOW_LEVEL);
@@ -219,11 +223,15 @@ namespace SLEEP_Utils {
                 #ifdef HAS_GPS_SWITCH
                     userWake = userWake || digitalRead(switchPin) != switchLevel;
                     gpio_wakeup_disable(switchPin);
+                    gpio_set_intr_type(switchPin, GPIO_INTR_DISABLE);
                 #endif
                 esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
                 gpio_wakeup_disable(irqPin);
-                for (int pin : buttons) gpio_wakeup_disable((gpio_num_t)pin);
-                Serial.printf("BOARD WAKEUP after %.1f s: %s\n", (millis() - start) / 1000.0, digitalRead(RADIO_IRQ_PIN) == HIGH ? "LoRa" : userWake ? "button" : "timer");
+                for (int pin : buttons) {
+                    gpio_wakeup_disable((gpio_num_t)pin);
+                    gpio_set_intr_type((gpio_num_t)pin, GPIO_INTR_DISABLE);     // back to no interrupt: a low level one would survive ESP.restart(), pinMode() would enable it and the next press would block the CPU
+                }
+                if (!ledFlash) Serial.printf("BOARD WAKEUP after %.1f s: %s\n", (millis() - start) / 1000.0, digitalRead(RADIO_IRQ_PIN) == HIGH ? "LoRa" : userWake ? "button" : "timer");
             }
             gpio_set_intr_type(irqPin, GPIO_INTR_POSEDGE);
             if (digitalRead(RADIO_IRQ_PIN) == HIGH) operationDone = true;       // the rising edge happened while sleeping
@@ -267,6 +275,20 @@ namespace SLEEP_Utils {
             }
             if (MSG_Utils::hasAcksPending()) sleepTime = min(sleepTime, (int32_t)10000);
             if (sleepTime < 20) return;
+
+            if (Config.notification.ledMessage) {
+                bool userWake = false;
+                MSG_Utils::setMessageLed(true);
+                if (messageLed) {
+                    userWake    = lightSleep(LED_FLASH_MESSAGE);        // it sleeps with the led on
+                    sleepTime   -= LED_FLASH_MESSAGE;
+                } else {
+                    delay(LED_FLASH_ALIVE);
+                }
+                MSG_Utils::setMessageLed(false);
+                if (userWake) boardActivityTime = millis();
+                if (userWake || operationDone || sleepTime < 20) return;
+            }
             if (lightSleep(sleepTime)) boardActivityTime = millis();
         #endif
     }

@@ -291,9 +291,10 @@ namespace T5S3_Board {
 
             esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
             gpio_wakeup_disable(dio1);
-            gpio_wakeup_disable(bootPin);
-            gpio_wakeup_disable(touchInt);
-            gpio_wakeup_disable(pcaInt);
+            for (gpio_num_t pin : {bootPin, touchInt, pcaInt}) {
+                gpio_wakeup_disable(pin);
+                gpio_set_intr_type(pin, GPIO_INTR_DISABLE);     // back to no interrupt: a low level one would survive ESP.restart(), pinMode() would enable it and the next press would block the CPU
+            }
         }
         gpio_set_intr_type(dio1, GPIO_INTR_POSEDGE);
         if (digitalRead(RADIO_DIO1_PIN) == HIGH) operationDone = true;     // the rising edge happened while sleeping

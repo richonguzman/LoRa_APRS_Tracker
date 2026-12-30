@@ -30,6 +30,9 @@
 #include "gps_utils.h"
 #include "display.h"
 #include "logger.h"
+#ifdef THINKNODE_M5
+#include "thinknode_m5_board.h"
+#endif
 #ifdef HAS_EPAPER
 #include "epaper_ui.h"
 #endif
@@ -234,18 +237,30 @@ namespace MSG_Utils {
         }
     }
 
+    void setMessageLed(bool on) {
+        #ifdef THINKNODE_M5
+            ThinkNodeM5_Board::setLed(on);
+        #else
+            digitalWrite(Config.notification.ledMessagePin, on ? HIGH : LOW);
+        #endif
+    }
+
     void ledNotification() {
         uint32_t currentTime = millis();
         uint32_t ledTimeDelta = currentTime - messageLedTime;
         if (messageLed) {
             if (ledTimeDelta > 5 * 1000) {
-                digitalWrite(Config.notification.ledMessagePin, HIGH);
+                setMessageLed(true);
                 messageLedTime = currentTime;
             } else if (ledTimeDelta > 1 * 1000) {
-                digitalWrite(Config.notification.ledMessagePin, LOW);
+                setMessageLed(false);
             }
-        } else if (!messageLed && digitalRead(Config.notification.ledMessagePin) == HIGH) {
-            digitalWrite(Config.notification.ledMessagePin, LOW);
+        } else {
+            #ifdef THINKNODE_M5
+                setMessageLed(false);
+            #else
+                if (digitalRead(Config.notification.ledMessagePin) == HIGH) setMessageLed(false);
+            #endif
         }
     }
 

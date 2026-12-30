@@ -152,7 +152,10 @@ namespace TDeckPro_Board {
             userWake = esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_GPIO && digitalRead(RADIO_DIO1_PIN) == LOW;
             esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
             gpio_wakeup_disable(dio1);
-            for (gpio_num_t pin : inputs) gpio_wakeup_disable(pin);
+            for (gpio_num_t pin : inputs) {
+                gpio_wakeup_disable(pin);
+                gpio_set_intr_type(pin, GPIO_INTR_DISABLE);     // back to no interrupt: a low level one would survive ESP.restart(), pinMode() would enable it and the next press would block the CPU
+            }
         }
         gpio_set_intr_type(dio1, GPIO_INTR_POSEDGE);
         gpio_set_intr_type((gpio_num_t)TOUCH_INT_PIN, GPIO_INTR_NEGEDGE);

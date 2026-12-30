@@ -343,7 +343,7 @@ namespace POWER_Utils {
             Config.notification.ledMessagePin = LED_RX;
             pinMode(Config.notification.ledMessagePin, OUTPUT);
             digitalWrite(Config.notification.ledMessagePin, HIGH);
-        #else
+        #elif !defined(THINKNODE_M5)
             if (Config.notification.ledMessage && Config.notification.ledMessagePin >= 0) {
                 pinMode(Config.notification.ledMessagePin, OUTPUT);
             } else if (Config.notification.ledMessage && Config.notification.ledMessagePin < 0) {
@@ -445,8 +445,8 @@ namespace POWER_Utils {
         #endif
         #ifdef THINKNODE_M5
             // default pins of leds and PTT belong to the GPS, I2C, LoRa and second button of this board
+            // led of messages: always the blue one of its I/O expander, the pin of the configuration is not used
             Config.notification.ledTx           = false;
-            Config.notification.ledMessage      = false;
             Config.notification.ledFlashlight   = false;
             Config.ptt.active                   = false;
             Config.notification.buzzerPinTone   = BUZZER_PIN;

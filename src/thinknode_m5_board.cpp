@@ -131,6 +131,14 @@ namespace ThinkNodeM5_Board {
         setBacklight(!backlightOn);
     }
 
+    void setLed(bool on) {
+        static bool ledOn = false;
+        if (on == ledOn) return;                    // it is asked in every loop
+        ledOn = on;
+        bitWrite(expanderOutput, EXPANDER_LED_EN, on);
+        expanderSet(EXPANDER_LED, on);
+    }
+
     void gpsPower(bool on) {
         // v1.0: standby of the L76K, it keeps its memory for a hot start.
         // v2.0: the AG3352 needs other steps (not tested yet), so it stays on and it is only not used
