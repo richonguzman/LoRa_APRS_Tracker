@@ -53,6 +53,9 @@ extern bool                 flashlight;
 extern bool                 digipeaterActive;
 extern bool                 sosActive;
 extern bool                 bluetoothActive;
+#ifdef HAS_BOARD_SLEEP
+    extern bool             bleMenuToggled;
+#endif
 extern bool                 displayEcoMode;
 extern bool                 screenBrightness;
 extern bool                 disableGPS;
@@ -411,6 +414,14 @@ namespace MENU_Utils {
                 break;
 
             case 230:
+                #ifdef HAS_BOARD_SLEEP              // BLE_Utils::checkEcoMode() turns it on or off
+                    if (currentBeacon->ecoMode == 2) {
+                        displayShow("BLUETOOTH>", "", " OFF in Eco Mode", 1000);
+                    } else {
+                        bleMenuToggled = !bleMenuToggled;
+                        displayShow("BLUETOOTH>", "", bluetoothActive ? " Bluetooth --> OFF" : " Bluetooth --> ON", 1000);
+                    }
+                #else
                 if (bluetoothActive) {
                     bluetoothActive = false;
                     displayShow("BLUETOOTH>", "", " Bluetooth --> OFF", 1000);
@@ -418,6 +429,7 @@ namespace MENU_Utils {
                     bluetoothActive = true;
                     displayShow("BLUETOOTH>", "", " Bluetooth --> ON", 1000);
                 }
+                #endif
                 menuDisplay = 23;
                 break;
 
@@ -816,7 +828,7 @@ namespace MENU_Utils {
                     }
                     if (SLEEP_Utils::gpsSwitchedOff()) {        // it can be off for days: new messages have to be seen
                         if (MSG_Utils::getNumWLNKMails() == 0 && MSG_Utils::getNumAPRSMessages() == 0) fourthRowMainMenu = "** GPS SWITCH OFF **";
-                    } else if (!gpsIsActive) {
+                    } else if (!gpsIsActive && MSG_Utils::getNumWLNKMails() == 0 && MSG_Utils::getNumAPRSMessages() == 0) {
                         fourthRowMainMenu = "*** GPS  SLEEPING ***";
                     }
                 }

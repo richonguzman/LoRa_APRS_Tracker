@@ -20,6 +20,7 @@
 #define SLEEP_UTILS_H_
 
 #include <Arduino.h>
+#include "board_pinout.h"
 
 
 namespace SLEEP_Utils {
@@ -30,6 +31,12 @@ namespace SLEEP_Utils {
     int32_t gpsWakeUpIn();      // GPS Eco Mode: ms until the GPS is needed again, negative = now
     void checkIfGPSShouldSleep();
     void checkGPSSwitch();
+    /*  ecoMode 2 (GPS and board sleep, LoRa listens). In board_pinout.h of each board:
+     *  HAS_BOARD_SLEEP     BLE follows the ecoMode of the beacon in use, and the GPS sleeps in ecoMode 2 too
+     *  BOARD_WAKE_BUTTONS  the board uses this light sleep (boards with their own touch UI have another one)
+     *  BOARD_KEEP_PINS     pins that must keep their level while it sleeps (power of LoRa and GPS above all)   */
+    bool boardIsResting();      // nobody is using it: the screen is not refreshed
+    void sleepBoardIfPossible();
     bool gpsPositionIsOld();    // GPS is off, or on again but still without a new position
     bool gpsSwitchedOff();      // only boards with a GPS switch: nothing wakes up the GPS until it is on again
 

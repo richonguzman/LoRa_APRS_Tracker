@@ -55,6 +55,7 @@ bool    shouldSendBLEtoLoRa     = false;
 String  BLEToLoRaPacket         = "";
 String  kissSerialBuffer        = "";
 volatile bool bleIsStopping     = false;
+bool    bleMenuToggled          = false;    // changed in the menu: until the next restart, as it is not saved
 
 
 class MyServerCallbacks : public NimBLEServerCallbacks {
@@ -194,7 +195,7 @@ namespace BLE_Utils {
 
     #ifdef HAS_BOARD_SLEEP
         void checkEcoMode() {
-            const bool shouldBeActive = Config.bluetooth.active && currentBeacon->ecoMode != 2;
+            const bool shouldBeActive = Config.bluetooth.active != bleMenuToggled && currentBeacon->ecoMode != 2;
             if (shouldBeActive == bluetoothActive) return;
 
             static uint16_t changes     = 0;

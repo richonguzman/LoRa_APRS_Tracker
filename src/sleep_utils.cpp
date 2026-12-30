@@ -22,6 +22,12 @@
 #include "configuration.h"
 #include "display.h"
 #include <TinyGPS++.h>
+#ifdef BOARD_WAKE_BUTTONS
+    #include <driver/gpio.h>
+    #include <esp_sleep.h>
+    #include "menu_utils.h"
+    #include "msg_utils.h"
+#endif
 
 
 extern Configuration    Config;
@@ -47,6 +53,29 @@ uint32_t gpsWakeUpTime  = 0;        // 0 = not waiting for the first position
     #define GPS_SWITCH_DEBOUNCE 100
     bool        gpsSwitchIsOff  = false;
     uint32_t    gpsSwitchTime   = 0;        // last time it was as expected
+#endif
+
+
+#ifdef BOARD_WAKE_BUTTONS
+    #if defined(HAS_SX1278) || defined(HAS_SX1276)
+        #define RADIO_IRQ_PIN   RADIO_BUSY_PIN      // DIO0
+    #else
+        #define RADIO_IRQ_PIN   RADIO_DIO1_PIN
+    #endif
+    #define BOARD_AWAKE_TIME    10000       // ms awake after a button or a new message
+    #define BOARD_SLEEP_MAX     60000       // ms, then it checks battery and pending work
+
+    extern bool         bluetoothActive;
+    extern bool         operationDone;
+    extern bool         transmitFlag;
+    extern int          menuDisplay;
+    extern uint32_t     menuTime;
+    #ifndef HAS_SMALL_EPAPER
+        extern bool     displayState;
+    #endif
+
+    bool        boardResting        = false;
+    uint32_t    boardActivityTime   = 0;
 #endif
 
 
@@ -140,6 +169,105 @@ namespace SLEEP_Utils {
                 sendUpdate = false;
                 displayShow("  GPS", "      GPS OFF", " No position to send", 1500);
             }
+        #endif
+    }
+
+    bool boardIsResting() {
+        #ifdef BOARD_WAKE_BUTTONS
+            return boardResting;
+        #else
+            return false;
+        #endif
+    }
+
+    #ifdef BOARD_WAKE_BUTTONS
+        bool lightSleep(uint32_t milliseconds) {        // LoRa keeps listening. True if it was a button or the GPS switch
+            const int buttons[]     = BOARD_WAKE_BUTTONS;
+            const int keepPins[]    = BOARD_KEEP_PINS;
+            const int radioPins[]   = {RADIO_IRQ_PIN, RADIO_RST_PIN, RADIO_CS_PIN, RADIO_BUSY_PIN};
+            const gpio_num_t irqPin = (gpio_num_t)RADIO_IRQ_PIN;
+
+            for (int pin : buttons) {
+                if (digitalRead(pin) == LOW) return true;
+            }
+            for (int pin : buttons)     gpio_sleep_sel_dis((gpio_num_t)pin);
+            for (int pin : keepPins)    gpio_sleep_sel_dis((gpio_num_t)pin);
+            for (int pin : radioPins)   gpio_sleep_sel_dis((gpio_num_t)pin);
+            #ifdef HAS_GPS_SWITCH
+                const gpio_num_t switchPin  = (gpio_num_t)GPS_SWITCH_PIN;
+                const int switchLevel       = digitalRead(switchPin);
+                gpio_sleep_sel_dis(switchPin);
+            #endif
+
+            bool userWake           = false;
+            const uint32_t start    = millis();
+            gpio_intr_disable(irqPin);                  // level wake up would fire the RadioLib interrupt nonstop
+            if (!operationDone && digitalRead(RADIO_IRQ_PIN) == LOW) {
+                Serial.printf("BOARD SLEEPING (up to %u s)\n", (unsigned int)(milliseconds / 1000));
+                Serial.flush();
+                gpio_wakeup_enable(irqPin, GPIO_INTR_HIGH_LEVEL);
+                for (int pin : buttons) gpio_wakeup_enable((gpio_num_t)pin, GPIO_INTR_LOW_LEVEL);
+                #ifdef HAS_GPS_SWITCH
+                    gpio_wakeup_enable(switchPin, switchLevel == HIGH ? GPIO_INTR_LOW_LEVEL : GPIO_INTR_HIGH_LEVEL);
+                #endif
+                esp_sleep_enable_gpio_wakeup();
+                esp_sleep_enable_timer_wakeup(milliseconds * 1000ULL);
+
+                esp_light_sleep_start();
+
+                for (int pin : buttons) userWake = userWake || digitalRead(pin) == LOW;
+                #ifdef HAS_GPS_SWITCH
+                    userWake = userWake || digitalRead(switchPin) != switchLevel;
+                    gpio_wakeup_disable(switchPin);
+                #endif
+                esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
+                gpio_wakeup_disable(irqPin);
+                for (int pin : buttons) gpio_wakeup_disable((gpio_num_t)pin);
+                Serial.printf("BOARD WAKEUP after %.1f s: %s\n", (millis() - start) / 1000.0, digitalRead(RADIO_IRQ_PIN) == HIGH ? "LoRa" : userWake ? "button" : "timer");
+            }
+            gpio_set_intr_type(irqPin, GPIO_INTR_POSEDGE);
+            if (digitalRead(RADIO_IRQ_PIN) == HIGH) operationDone = true;       // the rising edge happened while sleeping
+            gpio_intr_enable(irqPin);
+            return userWake;
+        }
+    #endif
+
+    void sleepBoardIfPossible() {
+        #ifdef BOARD_WAKE_BUTTONS
+            static uint32_t shownTxTime = 0;
+            static int knownMessages    = MSG_Utils::getNumAPRSMessages() + MSG_Utils::getNumWLNKMails();
+
+            const int messages = MSG_Utils::getNumAPRSMessages() + MSG_Utils::getNumWLNKMails();
+            if (messages != knownMessages) {
+                knownMessages       = messages;
+                boardActivityTime   = millis();
+            }
+
+            const bool inUse        = menuDisplay != 0 || millis() - menuTime < BOARD_AWAKE_TIME || millis() - boardActivityTime < BOARD_AWAKE_TIME;
+            const bool withoutGPS   = disableGPS || gpsSwitchedOff();
+            if (currentBeacon->ecoMode != 2 || inUse || (!withoutGPS && !gps.location.isValid())) {     // first position: satellites are shown until it has one
+                boardResting = false;
+                return;
+            }
+            if (!boardResting || shownTxTime != lastTxTime) {       // last refresh, and another one after each Tx
+                boardResting    = true;
+                shownTxTime     = lastTxTime;
+                displayToggle(false);
+                #ifndef HAS_SMALL_EPAPER
+                    displayState = false;
+                #endif
+                MENU_Utils::showOnScreen();
+            }
+
+            if ((gpsIsActive && !disableGPS) || bluetoothActive || operationDone || transmitFlag || MSG_Utils::hasMessagesToSend()) return;
+            int32_t sleepTime = BOARD_SLEEP_MAX;
+            if (!withoutGPS) {
+                sleepTime = min(sleepTime, gpsWakeUpIn() + 20);
+                if (smartBeaconActive) sleepTime = min(sleepTime, (int32_t)(lastTxTime + Config.standingUpdateTime * 60 * 1000 - millis()) + 20);
+            }
+            if (MSG_Utils::hasAcksPending()) sleepTime = min(sleepTime, (int32_t)10000);
+            if (sleepTime < 20) return;
+            if (lightSleep(sleepTime)) boardActivityTime = millis();
         #endif
     }
 

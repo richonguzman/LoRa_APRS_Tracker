@@ -77,4 +77,10 @@
     #define BOARD_I2C_SDA       2
     #define BOARD_I2C_SCL       1
 
+    //  ecoMode 2: BLE off, GPS and board sleep, LoRa listens (SLEEP_Utils)
+    #define HAS_BOARD_SLEEP
+    #define BOARD_WAKE_BUTTONS  {BUTTON_PIN, BUTTON2_PIN}       // LOW = pressed
+    #define BOARD_KEEP_PINS     {BOARD_LORA_EN, GPS_WAKEUP, GPS_RESET_PIN, GPS_CORE_EN_PIN, GPS_RX, GPS_TX, EPD_CS, EPD_RST, BUZZER_PIN, \
+                                 EXPANDER_SDA, EXPANDER_SCL, BOARD_I2C_SDA, BOARD_I2C_SCL}     // same level while it sleeps. Radio and buttons are already included
+
 #endif

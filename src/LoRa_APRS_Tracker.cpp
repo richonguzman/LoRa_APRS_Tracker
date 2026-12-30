@@ -299,17 +299,17 @@ void loop() {
         if (millis() - refreshDisplayTime >= 1000 || gps_time_update) {
             GPS_Utils::checkStartUpFrames();
             #ifndef HAS_EPAPER
-                MENU_Utils::showOnScreen();
+                if (!SLEEP_Utils::boardIsResting()) MENU_Utils::showOnScreen();
             #endif
             refreshDisplayTime = millis();
         }
         SLEEP_Utils::checkIfGPSShouldSleep();
     } else {
-        if (SLEEP_Utils::gpsWakeUpIn() < 0) SLEEP_Utils::gpsWakeUp();
+        if (SLEEP_Utils::gpsWakeUpIn() < 0 || !SLEEP_Utils::gpsEcoModeActive()) SLEEP_Utils::gpsWakeUp();     // the beacon before could have it asleep
         if (smartBeaconActive && !SLEEP_Utils::gpsSwitchedOff()) STATION_Utils::checkStandingUpdateTime();
         if (millis() - refreshDisplayTime >= 1000) {
             #ifndef HAS_EPAPER
-                MENU_Utils::showOnScreen();
+                if (!SLEEP_Utils::boardIsResting()) MENU_Utils::showOnScreen();
             #endif
             refreshDisplayTime = millis();
         }
@@ -320,4 +320,5 @@ void loop() {
     #ifdef HAS_EPAPER
         EPAPER_UI::sleepIfPossible();
     #endif
+    SLEEP_Utils::sleepBoardIfPossible();
 }
