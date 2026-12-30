@@ -25,6 +25,7 @@
 
 
 extern Configuration    Config;
+extern Beacon           *currentBeacon;
 extern uint32_t         lastGPSTime;
 extern uint32_t         lastTxTime;
 extern uint32_t         txInterval;
@@ -61,6 +62,14 @@ namespace SLEEP_Utils {
 
     bool gpsPositionIsOld() {
         return !gpsIsActive || gpsWakeUpTime != 0;
+    }
+
+    bool gpsEcoModeActive() {
+        #ifdef HAS_BOARD_SLEEP
+            return currentBeacon->ecoMode == 1 || currentBeacon->ecoMode == 2;
+        #else
+            return currentBeacon->ecoMode == 1;
+        #endif
     }
 
     void gpsSleep() {

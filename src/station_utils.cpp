@@ -281,7 +281,7 @@ namespace STATION_Utils {
         }
         lastTxTime  = millis();
         sendUpdate  = false;
-        if (currentBeacon->ecoMode == 1) gpsShouldSleep = true;
+        if (SLEEP_Utils::gpsEcoModeActive()) gpsShouldSleep = true;
     }
 
     void saveIndex(uint8_t type, uint8_t index) {

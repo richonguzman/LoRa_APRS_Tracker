@@ -528,6 +528,16 @@ namespace EPAPER_UI {
         return Config.bluetooth.active ? "On" : "Off";
     }
 
+    uint16_t screenSleepTime() {        // seconds, 0 = never. ecoMode 2 needs the screen sleeping, or the board never sleeps
+        if (sleepTimes[sleepIndex] == 0 && currentBeacon->ecoMode == 2) return sleepTimes[0];
+        return sleepTimes[sleepIndex];
+    }
+
+    String screenSleepLabel() {
+        if (screenSleepTime() != sleepTimes[sleepIndex]) return String(sleepNames[0]) + " (Eco)";     // "Never" is still saved for the other modes
+        return sleepNames[sleepIndex];
+    }
+
     void restart(const String& reason) {
         const String line = "Restarting...";
         const String* const lines[] = {&line};
@@ -635,7 +645,7 @@ namespace EPAPER_UI {
                     });
                 }
             }},
-            {"Sleep after", sleepNames[sleepIndex], []() {
+            {"Screen sleep", screenSleepLabel(), []() {
                 sleepIndex = (sleepIndex + 1) % (sizeof(sleepTimes) / sizeof(sleepTimes[0]));
                 preferences.putUChar("sleep", sleepIndex);
                 needsDraw = true;
@@ -851,7 +861,7 @@ namespace EPAPER_UI {
         openChoice("Profile", names, myBeaconsIndex, [](int index) {
             myBeaconsIndex  = index;
             currentBeacon   = &Config.beacons[myBeaconsIndex];
-            if (currentBeacon->ecoMode != 1) SLEEP_Utils::gpsWakeUp();      // the profile before could have it asleep
+            if (!SLEEP_Utils::gpsEcoModeActive()) SLEEP_Utils::gpsWakeUp();      // the profile before could have it asleep
             STATION_Utils::saveIndex(0, myBeaconsIndex);
             beaconChanged();
         });
@@ -959,6 +969,7 @@ namespace EPAPER_UI {
 
     void drawConfigBeacon() {
         static const char* speeds[] = {"Runner", "Bike", "Car", "Sailboat", "Motorboat"};
+        static const char* ecoModes[] = {"Off", "GPS", "GPS + Board"};
         header("Beacon", true, SCREEN_CONFIG);
         list({
             {"Smart Beacon",    onOff(currentBeacon->smartBeaconActive), []() { toggle(&currentBeacon->smartBeaconActive); }},
@@ -968,15 +979,16 @@ namespace EPAPER_UI {
                     saveConfig();
                 });
             }},
-            {"GPS Eco Mode",    onOff(currentBeacon->ecoMode == 1), []() {
-                currentBeacon->ecoMode = currentBeacon->ecoMode == 1 ? 0 : 1;
-                needsDraw = true;
-                saveConfig();
-                if (currentBeacon->ecoMode == 1) {
-                    toast("GPS is off between beacons: turns are not detected");
-                } else {
-                    SLEEP_Utils::gpsWakeUp();
-                }
+            {"Eco Mode",        ecoModes[currentBeacon->ecoMode < 3 ? currentBeacon->ecoMode : 0], []() {
+                openChoice("Eco Mode", {"Disabled", "GPS sleeps", "GPS + Board sleep"}, currentBeacon->ecoMode, [](int index) {
+                    currentBeacon->ecoMode = index;     // BLE: the main loop turns it on or off
+                    saveConfig();
+                    if (SLEEP_Utils::gpsEcoModeActive()) {
+                        toast(index == 2 ? "GPS off between beacons, Bluetooth off" : "GPS is off between beacons: turns are not detected");
+                    } else {
+                        SLEEP_Utils::gpsWakeUp();
+                    }
+                });
             }},
             {"Fixed, every",    String(Config.nonSmartBeaconRate) + " min", []() { configNumber("Fixed beacon", "Minutes", &Config.nonSmartBeaconRate, 5, 999); }},
             {"If not moving",   String(Config.standingUpdateTime) + " min", []() { configNumber("If not moving", "Minutes", &Config.standingUpdateTime, 15, 999); }},
@@ -2122,12 +2134,16 @@ namespace EPAPER_UI {
             if (needsDraw && screen == SCREEN_WL_LOGIN && winlinkStatus == 5) screen = SCREEN_WL_MAILBOX;
         }
         if (needsDraw) drawScreen();
-        if (sleepTimes[sleepIndex] != 0 && !bluetoothActive && millis() - lastActivity > sleepTimes[sleepIndex] * 1000UL) goToSleep();
+        if (screenSleepTime() != 0 && !bluetoothActive && millis() - lastActivity > screenSleepTime() * 1000UL) goToSleep();
     }
 
     void sleepIfPossible() {
         if (!asleep || bluetoothActive || operationDone || transmitFlag || TDeckPro_Board::gpsIsChanging()) return;
         if (MSG_Utils::hasMessagesToSend()) return;
+        if (currentBeacon->ecoMode != 2) {      // only the screen sleeps
+            delay(10);
+            return;
+        }
         if (lastUsbCheck == 0 || millis() - lastUsbCheck > 5000) {
             usbPresent      = BQ_Power::usbConnected();
             lastUsbCheck    = millis();
@@ -2147,7 +2163,7 @@ namespace EPAPER_UI {
             return;
         }
 
-        const bool ecoSearch = currentBeacon->ecoMode == 1 && !loraIsOff;
+        const bool ecoSearch = SLEEP_Utils::gpsEcoModeActive() && !loraIsOff;
         if (!disableGPS && !gpsWindowOpen && (int32_t)(millis() - nextGpsRead) >= 0) {
             gpsWindowOpen   = true;
             gpsWindowStart  = millis();

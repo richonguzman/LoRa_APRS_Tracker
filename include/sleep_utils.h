@@ -24,6 +24,7 @@
 
 namespace SLEEP_Utils {
 
+    bool gpsEcoModeActive();    // the ecoMode of the beacon in use lets the GPS sleep
     void gpsSleep();
     void gpsWakeUp();
     int32_t gpsWakeUpIn();      // GPS Eco Mode: ms until the GPS is needed again, negative = now
