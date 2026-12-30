@@ -112,6 +112,7 @@ M5Canvas                canvas;
 uint8_t                 partialRefreshes = FULL_REFRESH_EVERY;      // first one is full
 uint32_t                shownImage      = 0;            // hash of what the display shows
 
+const lgfx::IFont* const FONT_SMALL     = &fonts::DejaVu12;
 const lgfx::IFont* const FONT_TEXT      = &fonts::FreeSans9pt7b;
 const lgfx::IFont* const FONT_BOLD      = &fonts::FreeSansBold9pt7b;
 const lgfx::IFont* const FONT_BIG       = &fonts::FreeSansBold12pt7b;
@@ -571,13 +572,13 @@ namespace EPAPER_UI {
         } else {
             centered(currentBeacon->callsign, 76, FONT_HUGE);
         }
-        button(MARGIN, 100, SCREEN_W - 2 * MARGIN, 26, "Board Settings", []() { go(SCREEN_SETTINGS); });
+        button(MARGIN, 100, SCREEN_W - 2 * MARGIN, 26, "Board Settings", []() { go(SCREEN_SETTINGS); }, true);
         const int messages = MSG_Utils::getNumAPRSMessages();
         tile(0, 0, "LoRa APRS", "Tracker", loraIsOff ? String("LoRa OFF") : messages == 0 ? String("") : String(messages) + (messages == 1 ? " msg" : " msgs"), SCREEN_APRS);
         tile(1, 0, "MAPs?", "soon", "", SCREEN_APP2);
         tile(0, 1, "E-Pub", "Reader", "soon", SCREEN_APP3);
         tile(1, 1, "App 4", "soon", "", SCREEN_APP4);
-        centered("v" + versionNumber + "  " + versionDate, 310, FONT_TEXT);
+        centered("v" + versionNumber + "  " + versionDate, 310, FONT_SMALL);
     }
 
     void drawPlaceholder(const String& title) {
@@ -685,7 +686,24 @@ namespace EPAPER_UI {
         go(SCREEN_STATIONS);
     }
 
+    uint32_t shownTxTime = 0;       // lastTxTime of the screen being shown
+
+    String lastTxLabel() {
+        static uint32_t txTime  = 0;
+        static time_t txClock   = 0;
+        if (lastTxTime == 0) return "---";
+        const uint32_t minutes  = (millis() - lastTxTime) / 60000;
+        const String age        = minutes < 60 ? String(minutes) + " min" : String(minutes / 60) + " h";
+        if (year() < 2026) return age + " ago";         // no date from the GPS yet
+        if (txTime != lastTxTime || txClock == 0) {     // only once for each packet: the seconds do not move between refreshes
+            txTime  = lastTxTime;
+            txClock = now() - (millis() - lastTxTime) / 1000;
+        }
+        return Utils::createTimeString(txClock) + " (" + age + ")";
+    }
+
     void drawAprs() {
+        shownTxTime = lastTxTime;
         header("LoRa APRS Tracker", true);
         text(callsignMissing() ? String("NO CALLSIGN") : currentBeacon->callsign, MARGIN, 50, callsignMissing() ? FONT_BIG : FONT_HUGE);
         drawSymbol(SCREEN_W - MARGIN - 32, 36, 2);
@@ -717,7 +735,7 @@ namespace EPAPER_UI {
         const String values[]   = {
             loraIsOff ? String("OFF") : "F" + String(loraIndex + 1) + "  " + String(currentLoRaType->frequency / 1000000.0, 3),
             MSG_Utils::getLastHeardTracker(),
-            winlinkStatus != 0 ? String("paused: Winlink") : lastTxTime == 0 ? String("---") : String((millis() - lastTxTime) / 60000) + " min ago"
+            winlinkStatus != 0 ? String("paused: Winlink") : lastTxLabel()
         };
         for (int i = 0; i < 3; i++) {
             text(names[i], MARGIN, 190 + i * 20, FONT_BOLD);
@@ -2128,6 +2146,7 @@ namespace EPAPER_UI {
             toastVisible    = false;
             needsDraw       = true;
         }
+        if (screen == SCREEN_APRS && shownTxTime != lastTxTime && !toastVisible) needsDraw = true;      // just sent: do not wait for the next live check
         if (!needsDraw && millis() - lastLiveCheck > (winlinkScreen() ? WINLINK_INTERVAL : LIVE_INTERVAL)) {
             lastLiveCheck   = millis();
             needsDraw       = getLiveData() != liveData;
