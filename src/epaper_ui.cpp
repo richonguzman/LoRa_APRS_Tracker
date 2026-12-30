@@ -610,7 +610,10 @@ namespace EPAPER_UI {
         button(SCREEN_W - MARGIN - 240, 860, 240, 76, "Power off", askPowerOff, true);
     }
 
+    uint32_t shownTxTime = 0;       // lastTxTime of the screen being shown
+
     void drawAprsLive() {
+        shownTxTime = lastTxTime;
         epd.fillRect(0, HEADER_H, SCREEN_W, 732 - HEADER_H, WHITE_);
         text(callsignMissing() ? "NO CALLSIGN" : currentBeacon->callsign, MARGIN, 130, &fonts::FreeSansBold24pt7b);
         drawSymbol(SCREEN_W - MARGIN - 64, 98, 4);
@@ -643,7 +646,7 @@ namespace EPAPER_UI {
         text("Last Rx", MARGIN, 585, &fonts::FreeSansBold12pt7b);
         text(MSG_Utils::getLastHeardTracker(), 180, 585, &fonts::FreeSans12pt7b);
         text("Last Tx", MARGIN, 630, &fonts::FreeSansBold12pt7b);
-        text(lastTxTime == 0 ? String("---") : String((millis() - lastTxTime) / 60000) + " min ago", 180, 630, &fonts::FreeSans12pt7b);
+        text(lastTxLabel(), 180, 630, &fonts::FreeSans12pt7b);
         if (winlinkStatus != 0) text("Winlink session open: Smart Beacon paused", MARGIN, 675, &fonts::FreeSansBold9pt7b);
         epd.fillRect(SCREEN_W - MARGIN - 240, 750, 240, 86, WHITE_);        // drawn here to keep the number updated
         drawBox(SCREEN_W - MARGIN - 240, 750, 240, 86, "Messages: " + String(MSG_Utils::getNumAPRSMessages()), false, &fonts::FreeSansBold12pt7b);
@@ -1889,7 +1892,7 @@ namespace EPAPER_UI {
         const time_t timeNow = now();
         String data = Utils::createTimeString(timeNow).substring(0, 5) + batteryLabel();
         if (screen == SCREEN_APRS) {
-            data += MSG_Utils::getLastHeardTracker() + String(MSG_Utils::getNumAPRSMessages()) + "," + String((millis() - lastTxTime) / 60000) + String(gps.satellites.value()) + "," + String(winlinkStatus);
+            data += MSG_Utils::getLastHeardTracker() + String(MSG_Utils::getNumAPRSMessages()) + "," + String(lastTxTime) + "," + String((millis() - lastTxTime) / 60000) + "," + String(gps.satellites.value()) + "," + String(winlinkStatus);
             if (gps.location.isValid()) {
                 data += String(gps.location.lat(), 4) + String(gps.location.lng(), 4);
                 data += String(gps.speed.kmph(), 0) + "," + String(gps.altitude.meters() / 10, 0);
@@ -1970,7 +1973,8 @@ namespace EPAPER_UI {
     void updateLive() {
         const bool fullRedraw = screen == SCREEN_STATIONS || screen == SCREEN_STATION || screen == SCREEN_REPORTS || screen == SCREEN_REPORT || winlinkScreen();
         if (screen != SCREEN_LAUNCHER && screen != SCREEN_APRS && !fullRedraw) return;
-        if (toastVisible || millis() - lastLiveCheck < 5000) return;
+        const bool justSent = screen == SCREEN_APRS && shownTxTime != lastTxTime;      // do not wait for the next check
+        if (toastVisible || (!justSent && millis() - lastLiveCheck < 5000)) return;
         lastLiveCheck = millis();
         String data = getLiveData();
         if (data == liveData) return;

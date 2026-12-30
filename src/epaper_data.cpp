@@ -24,6 +24,8 @@
 #include "epaper_data.h"
 #include "configuration.h"
 #include "msg_utils.h"
+#include "TimeLib.h"
+#include "utils.h"
 
 #define REPORT_WAIT_TIME    (2 * 60 * 1000)     // after this "No answer" is shown
 #define REPORT_LATE_TIME    (10 * 60 * 1000)    // and until this a late answer is still accepted
@@ -55,6 +57,22 @@ Mail            mail;
 
 
 namespace EPAPER_Data {
+
+    // ------------------------------------------------------------ last Tx
+
+    String lastTxLabel() {
+        static uint32_t txTime  = 0;
+        static time_t txClock   = 0;
+        if (lastTxTime == 0) return "---";
+        const uint32_t minutes  = (millis() - lastTxTime) / 60000;
+        const String age        = minutes < 60 ? String(minutes) + " min" : String(minutes / 60) + " h";
+        if (year() < 2026) return age + " ago";         // no date from the GPS yet
+        if (txTime != lastTxTime || txClock == 0) {     // only once for each packet: the seconds do not move between refreshes
+            txTime  = lastTxTime;
+            txClock = now() - (millis() - lastTxTime) / 1000;
+        }
+        return Utils::createTimeString(txClock) + " (" + age + ")";
+    }
 
     // ------------------------------------------------------------ sleep
 

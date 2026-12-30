@@ -97,7 +97,9 @@ namespace SLEEP_Utils {
     }
 
     bool gpsEcoModeActive() {
-        #ifdef HAS_BOARD_SLEEP
+        #ifndef HAS_GPS_CTRL
+            return false;           // its GPS can not sleep
+        #elif defined(HAS_BOARD_SLEEP)
             return currentBeacon->ecoMode == 1 || currentBeacon->ecoMode == 2;
         #else
             return currentBeacon->ecoMode == 1;

@@ -71,6 +71,7 @@ extern Mail     mail;
 
 namespace EPAPER_Data {
 
+    String      lastTxLabel();                          // clock (UTC) of the last Tx and how long ago it was
     uint32_t    nextGpsReadTime(uint32_t lastRead);     // while the board sleeps
     void        addStation(const APRSPacket& packet);
     String      elapsed(uint32_t since);
