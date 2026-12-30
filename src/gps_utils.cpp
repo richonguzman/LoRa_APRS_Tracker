@@ -253,6 +253,18 @@ namespace GPS_Utils {
     void setup() {
         if (disableGPS) {
             logger.log(logging::LoggerLevel::LOGGER_LEVEL_WARN, "Main", "GPS disabled");
+            #ifdef TTGO_T_BEAM_1W
+                pinMode(GPS_WAKEUP, OUTPUT);
+                POWER_Utils::deactivateGPS();       // standby
+            #endif
+            #ifdef THINKNODE_M5
+                POWER_Utils::deactivateGPS();       // v1.0: standby, v2.0: it stays on
+            #endif
+            #ifdef GPS_VCC
+                digitalWrite(GPS_VCC, !GPS_VCC_ON);
+                pinMode(GPS_VCC, OUTPUT);
+                gpsIsActive = false;
+            #endif
             return;
         }
         #ifdef TTGO_T_BEAM_1W

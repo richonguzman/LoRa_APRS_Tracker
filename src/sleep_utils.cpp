@@ -77,6 +77,7 @@ namespace SLEEP_Utils {
 
     void gpsWakeUp() {
         #if defined(HAS_GPS_CTRL) || defined(HAS_GPS_SWITCH)
+            if (disableGPS) return;         // off by configuration: nothing turns it on
             if (!gpsIsActive && !gpsSwitchedOff()) {
                 while (gpsSerial.available() > 0) gpsSerial.read();     // received before it was turned off: it would look like a new position
                 POWER_Utils::activateGPS();
