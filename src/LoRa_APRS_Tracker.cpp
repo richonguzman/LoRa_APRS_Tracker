@@ -160,6 +160,9 @@ void setup() {
     WiFi.mode(WIFI_OFF);
     logger.log(logging::LoggerLevel::LOGGER_LEVEL_DEBUG, "Main", "WiFi controller stopped");
 
+    #ifdef HAS_BOARD_SLEEP
+        if (Config.beacons[myBeaconsIndex].ecoMode == 2) bluetoothActive = false;     // checkEcoMode() turns it on with another beacon
+    #endif
     if (bluetoothActive) {
         if (Config.bluetooth.useBLE) {
             BLE_Utils::setup();
@@ -217,6 +220,10 @@ void loop() {
         #endif
         miceActive = APRSPacketLib::validateMicE(currentBeacon->micE);
     }
+
+    #ifdef HAS_BOARD_SLEEP
+        BLE_Utils::checkEcoMode();
+    #endif
 
     SMARTBEACON_Utils::checkSettings(currentBeacon->smartBeaconSetting);
     SMARTBEACON_Utils::checkState();

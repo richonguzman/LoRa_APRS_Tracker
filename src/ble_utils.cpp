@@ -47,10 +47,14 @@ extern Configuration    Config;
 extern logging::Logger  logger;
 extern bool             bluetoothConnected;
 extern bool             bluetoothActive;
+#ifdef HAS_BOARD_SLEEP
+    extern Beacon       *currentBeacon;
+#endif
 
 bool    shouldSendBLEtoLoRa     = false;
 String  BLEToLoRaPacket         = "";
 String  kissSerialBuffer        = "";
+volatile bool bleIsStopping     = false;
 
 
 class MyServerCallbacks : public NimBLEServerCallbacks {
@@ -65,6 +69,7 @@ class MyServerCallbacks : public NimBLEServerCallbacks {
 
     void onDisconnect(NimBLEServer* pServer) {
         bluetoothConnected = false;
+        if (bleIsStopping) return;      // the phone was connected when BLE was turned off: do not advertise again
         logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "BLE", "%s", "BLE client Disconnected, Started Advertising");
         #ifdef RPC_MicroTracker
             digitalWrite(13, HIGH);    // Led BT/BLE
@@ -137,7 +142,22 @@ class MyCallbacks : public NimBLECharacteristicCallbacks {
 namespace BLE_Utils {
 
     void stop() {
-        BLEDevice::deinit();
+        if (!BLEDevice::getInitialized()) return;
+        bleIsStopping       = true;
+        bluetoothConnected  = false;
+        BLEDevice::deinit(true);        // true: deletes the server too, or the next setup() would add the services again
+        bleIsStopping       = false;
+        if (BLEDevice::getInitialized()) {
+            logger.log(logging::LoggerLevel::LOGGER_LEVEL_ERROR, "BLE", "Could not be turned off");
+            return;
+        }
+        pServer             = nullptr;
+        pCharacteristicTx   = nullptr;
+        pCharacteristicRx   = nullptr;
+        bluetoothConnected  = false;
+        shouldSendBLEtoLoRa = false;
+        BLEToLoRaPacket     = "";
+        kissSerialBuffer    = "";
     }
 
     void setup() {
@@ -155,7 +175,8 @@ namespace BLE_Utils {
         pCharacteristicRx = pService->createCharacteristic(useKISS ? CHARACTERISTIC_UUID_RX_0 : CHARACTERISTIC_UUID_RX_1, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR);
 
         if (pService != nullptr) {
-            pCharacteristicRx->setCallbacks(new MyCallbacks());
+            static MyCallbacks rxCallbacks;         // the library never deletes it: only one for every setup()
+            pCharacteristicRx->setCallbacks(&rxCallbacks);
             pService->start();
 
             BLEAdvertising* pAdvertising = BLEDevice::getAdvertising();
@@ -170,6 +191,26 @@ namespace BLE_Utils {
             logger.log(logging::LoggerLevel::LOGGER_LEVEL_ERROR, "BLE", "Failed to create BLE service");
         }
     }
+
+    #ifdef HAS_BOARD_SLEEP
+        void checkEcoMode() {
+            const bool shouldBeActive = Config.bluetooth.active && currentBeacon->ecoMode != 2;
+            if (shouldBeActive == bluetoothActive) return;
+
+            static uint16_t changes     = 0;
+            const uint32_t freeBefore   = ESP.getFreeHeap();
+            const uint32_t start        = millis();
+            if (shouldBeActive) {
+                setup();
+            } else {
+                stop();
+                if (BLEDevice::getInitialized()) ESP.restart();     // it starts again with BLE off
+            }
+            bluetoothActive = shouldBeActive;
+            logger.log(logging::LoggerLevel::LOGGER_LEVEL_INFO, "BLE", "%s (change %u, %u ms), free heap %u -> %u, largest block %u", bluetoothActive ? "ON" : "OFF",
+                        ++changes, (unsigned int)(millis() - start), (unsigned int)freeBefore, (unsigned int)ESP.getFreeHeap(), (unsigned int)ESP.getMaxAllocHeap());
+        }
+    #endif
 
     void sendToLoRa() {
         if (!shouldSendBLEtoLoRa) return;

@@ -523,6 +523,11 @@ namespace EPAPER_UI {
         button(SCREEN_W - MARGIN - 104, 250, 104, 44, "Confirm", enterAction, true);
     }
 
+    String bluetoothLabel() {
+        if (Config.bluetooth.active && currentBeacon->ecoMode == 2) return "Off (Eco)";     // on again with a beacon without it
+        return Config.bluetooth.active ? "On" : "Off";
+    }
+
     void restart(const String& reason) {
         const String line = "Restarting...";
         const String* const lines[] = {&line};
@@ -812,7 +817,7 @@ namespace EPAPER_UI {
             {"Beacon",          currentBeacon->smartBeaconActive ? "Smart" : "Fixed", []() { go(SCREEN_CONFIG_BEACON); }},
             {"LoRa",            frequencyLabel(), []() { go(SCREEN_CONFIG_LORA); }},
             {"Battery, telemetry", "", []() { go(SCREEN_CONFIG_BATTERY); }},
-            {"Bluetooth",       onOff(bluetoothActive), []() { go(SCREEN_CONFIG_BLUETOOTH); }},
+            {"Bluetooth",       bluetoothLabel(), []() { go(SCREEN_CONFIG_BLUETOOTH); }},
             {"Mail",            "", []() { go(SCREEN_CONFIG_MAIL); }},
             {"Web configuration", "", openWebConfig}
         });
@@ -1117,9 +1122,9 @@ namespace EPAPER_UI {
     void drawConfigBluetooth() {
         header("Bluetooth", true, SCREEN_CONFIG);
         list({
-            {"Bluetooth (BLE)", onOff(bluetoothActive), []() {
-                askConfirm("Bluetooth", bluetoothActive ? "Turn Bluetooth off and restart?" : "Turn Bluetooth on and restart? The board does not sleep while it is on.", []() {
-                    Config.bluetooth.active = !bluetoothActive;
+            {"Bluetooth (BLE)", bluetoothLabel(), []() {
+                askConfirm("Bluetooth", Config.bluetooth.active ? "Turn Bluetooth off and restart?" : "Turn Bluetooth on and restart? The board does not sleep while it is on.", []() {
+                    Config.bluetooth.active = !Config.bluetooth.active;
                     saveConfig();
                     restart("Bluetooth changed");
                 });

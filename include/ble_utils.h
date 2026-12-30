@@ -20,12 +20,16 @@
 #define BLE_UTILS_H_
 
 #include <Arduino.h>
+#include "board_pinout.h"
 
 
 namespace BLE_Utils {
 
     void stop();
     void setup();
+    #ifdef HAS_BOARD_SLEEP
+        void checkEcoMode();        // turns BLE on or off as the beacon in use needs, without a restart
+    #endif
     void sendToLoRa();
     void sendToPhone(const String& packet);
     void sendNMEAToPhone(const String& sentence);
