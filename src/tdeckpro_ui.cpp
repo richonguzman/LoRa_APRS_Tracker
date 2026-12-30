@@ -65,6 +65,7 @@
 #define LIVE_INTERVAL       10000       // min time between refreshes of the screens with changing data
 #define WINLINK_INTERVAL    2000
 #define TOAST_TIME          4000
+#define TOAST_MAX_LINES     10
 #define TEST_BOX            30
 #define SLEEP_CLEAN_TIME    (24 * 60 * 60 * 1000UL)     // the sleeping screen can stay for days
 #define GPS_WINDOW_MAX      1500        // max time awake waiting for a fresh GPS position
@@ -280,7 +281,7 @@ namespace EPAPER_UI {
         canvas.drawString(value.c_str(), x, y);
     }
 
-    int wrappedText(const String& value, int x, int y, int width, int lineHeight, int maxLines, const lgfx::IFont* font) {
+    int wrappedText(const String& value, int x, int y, int width, int lineHeight, int maxLines, const lgfx::IFont* font, bool draw = true) {     // draw = false: only to know its height
         canvas.setFont(font);
         String pending = value;
         int line = 0;
@@ -291,7 +292,7 @@ namespace EPAPER_UI {
                 int space = pending.lastIndexOf(' ', length);
                 if (space > 0) length = space;
             }
-            text(pending.substring(0, length), x, y + line * lineHeight, font);
+            if (draw) text(pending.substring(0, length), x, y + line * lineHeight, font);
             pending = pending.substring(length);
             pending.trim();
         }
@@ -425,11 +426,12 @@ namespace EPAPER_UI {
     // ------------------------------------------------------------ notices
 
     void drawToast() {
+        const int textWidth = SCREEN_W - 2 * MARGIN - 12;
         const int y = HEADER_H + 6;
-        const int h = 94;
+        const int h = max(94, wrappedText(toastText, 0, 0, textWidth, 20, TOAST_MAX_LINES, FONT_BOLD, false) + 14);     // as high as its text
         canvas.fillRect(MARGIN - 4, y, SCREEN_W - 2 * MARGIN + 8, h, WHITE_);
         for (int i = 0; i < 3; i++) canvas.drawRect(MARGIN - 4 + i, y + i, SCREEN_W - 2 * MARGIN + 8 - 2 * i, h - 2 * i, BLACK_);
-        wrappedText(toastText, MARGIN + 6, y + 17, SCREEN_W - 2 * MARGIN - 12, 20, 4, FONT_BOLD);
+        wrappedText(toastText, MARGIN + 6, y + 17, textWidth, 20, TOAST_MAX_LINES, FONT_BOLD);
     }
 
     void toast(const String& value) {               // it does not stop the tracker

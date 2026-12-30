@@ -59,6 +59,7 @@
 #define APRS_MSG_MAX        67
 #define RTC_SYNC_TIME       (24 * 60 * 60 * 1000UL)
 #define TOAST_TIME          3000
+#define TOAST_MAX_LINES     8
 #define SIDE_HOLD_TIME      3000        // side button held: power off
 #define GPS_WINDOW_MAX      1500        // max time awake waiting for a fresh GPS position
 
@@ -261,6 +262,7 @@ bool            sideHoldDone        = false;
 String          toastText           = "";
 uint32_t        toastTime           = 0;
 bool            toastVisible        = false;
+int             toastHeight         = 96;
 
 String          liveData            = "";       // what is on the APRS / launcher screen now
 uint32_t        lastLiveCheck       = 0;
@@ -337,7 +339,7 @@ namespace EPAPER_UI {
         epd.drawString(value.c_str(), x, y);
     }
 
-    int wrappedText(const String& value, int x, int y, int width, int lineHeight, int maxLines, const lgfx::IFont* font) {
+    int wrappedText(const String& value, int x, int y, int width, int lineHeight, int maxLines, const lgfx::IFont* font, bool draw = true) {     // draw = false: only to know its height
         epd.setFont(font);
         epd.setTextDatum(lgfx::textdatum_t::top_left);
         epd.setTextColor(BLACK_);
@@ -352,7 +354,7 @@ namespace EPAPER_UI {
             }
             if (end < length && lastSpace > start) end = lastSpace + 1;     // cut in the last space of the line
             if (end == start) end++;
-            epd.drawString(value.substring(start, end).c_str(), x, y);
+            if (draw) epd.drawString(value.substring(start, end).c_str(), x, y);
             y += lineHeight;
             start = end;
         }
@@ -458,15 +460,19 @@ namespace EPAPER_UI {
     // ------------------------------------------------------------ toast
 
     void drawToast() {
+        const int textWidth = SCREEN_W - 2 * MARGIN - 32;
+        const int h         = max(toastHeight, wrappedText(toastText, 0, 0, textWidth, 32, TOAST_MAX_LINES, &fonts::FreeSansBold12pt7b, false) + 32);     // as high as its text
+        toastHeight         = h;
         beginDraw(epd_mode_t::epd_fast);
-        epd.fillRect(MARGIN, HEADER_H + 8, SCREEN_W - 2 * MARGIN, 96, WHITE_);
-        for (int i = 0; i < 4; i++) epd.drawRect(MARGIN + i, HEADER_H + 8 + i, SCREEN_W - 2 * MARGIN - 2 * i, 96 - 2 * i, BLACK_);
-        wrappedText(toastText, MARGIN + 16, HEADER_H + 24, SCREEN_W - 2 * MARGIN - 32, 32, 2, &fonts::FreeSansBold12pt7b);
+        epd.fillRect(MARGIN, HEADER_H + 8, SCREEN_W - 2 * MARGIN, h, WHITE_);
+        for (int i = 0; i < 4; i++) epd.drawRect(MARGIN + i, HEADER_H + 8 + i, SCREEN_W - 2 * MARGIN - 2 * i, h - 2 * i, BLACK_);
+        wrappedText(toastText, MARGIN + 16, HEADER_H + 24, textWidth, 32, TOAST_MAX_LINES, &fonts::FreeSansBold12pt7b);
         present();
     }
 
     void toast(const String& value) {
         if (asleep || value == "") return;
+        if (!toastVisible) toastHeight = 96;        // still visible: the new one has to cover the one before
         toastText       = value;
         toastTime       = millis();
         toastVisible    = true;
