@@ -516,8 +516,7 @@ namespace EPAPER_UI {
     void drawLauncher() {
         header("LoRa APRS Tracker", false);
         drawLauncherLive();
-        drawFrame(MARGIN, 250, SCREEN_W - 2 * MARGIN, 48, 12, LAUNCHER_BORDER);
-        text("Board Settings", SCREEN_W / 2, 250 + 24, &fonts::FreeSansBold12pt7b, lgfx::textdatum_t::middle_center);
+        drawBox(MARGIN, 250, SCREEN_W - 2 * MARGIN, 48, "Board Settings", true, &fonts::FreeSansBold12pt7b);
         addButton(0, 238, SCREEN_W, 76, []() { go(SCREEN_SETTINGS); });     // touch area is taller than the drawing
         tile(0, 0, "LoRa APRS", "Tracker", SCREEN_APRS);
         int messages = MSG_Utils::getNumAPRSMessages();
@@ -533,6 +532,21 @@ namespace EPAPER_UI {
         header(title, true);
         text("Coming soon", SCREEN_W / 2, SCREEN_H / 2, &fonts::FreeSansBold24pt7b, lgfx::textdatum_t::middle_center);
         text("APRS keeps running in the background", SCREEN_W / 2, SCREEN_H / 2 + 60, &fonts::FreeSans12pt7b, lgfx::textdatum_t::middle_center);
+    }
+
+    String bluetoothLabel() {
+        if (Config.bluetooth.active && currentBeacon->ecoMode == 2) return "Off (Eco)";     // on again with a beacon without it
+        return Config.bluetooth.active ? "On" : "Off";
+    }
+
+    uint16_t screenSleepTime() {        // seconds, 0 = never. ecoMode 2 needs the screen sleeping, or the board never sleeps
+        if (sleepTimes[sleepIndex] == 0 && currentBeacon->ecoMode == 2) return sleepTimes[0];
+        return sleepTimes[sleepIndex];
+    }
+
+    String screenSleepLabel() {
+        if (screenSleepTime() != sleepTimes[sleepIndex]) return String(sleepNames[0]) + " (Eco)";     // "Never" is still saved for the other modes
+        return sleepNames[sleepIndex];
     }
 
     void restart(const String& reason) {
@@ -568,7 +582,7 @@ namespace EPAPER_UI {
             });
         });
         y += rowH;
-        row(y, rowH, "Sleep after", sleepNames[sleepIndex], []() {
+        row(y, rowH, "Screen sleep", screenSleepLabel(), []() {
             sleepIndex = (sleepIndex + 1) % (sizeof(sleepTimes) / sizeof(sleepTimes[0]));
             preferences.putUChar("sleep", sleepIndex);
             drawScreen();
@@ -1003,7 +1017,7 @@ namespace EPAPER_UI {
         row(y + rowH, rowH, "Beacon", currentBeacon->smartBeaconActive ? "Smart" : "Fixed", []() { go(SCREEN_CONFIG_BEACON); });
         row(y + 2 * rowH, rowH, "LoRa Frequency", loraLabel() + " MHz", []() { go(SCREEN_CONFIG_LORA); });
         row(y + 3 * rowH, rowH, "Battery + telemetry", "", []() { go(SCREEN_CONFIG_BATTERY); });
-        row(y + 4 * rowH, rowH, "Bluetooth", onOff(bluetoothActive), []() { go(SCREEN_CONFIG_BLUETOOTH); });
+        row(y + 4 * rowH, rowH, "Bluetooth", bluetoothLabel(), []() { go(SCREEN_CONFIG_BLUETOOTH); });
         row(y + 5 * rowH, rowH, "Mail", "", []() { go(SCREEN_CONFIG_MAIL); });
     }
 
@@ -1149,6 +1163,13 @@ namespace EPAPER_UI {
         row(y, rowH, "Smart Beacon type", speeds[currentBeacon->smartBeaconSetting < 5 ? currentBeacon->smartBeaconSetting : 0], []() {
             openChoice("Smart Beacon type", {"Runner (slow)", "Bike (medium)", "Car / motorcycle (fast)", "Sailboat", "Motorboat"}, currentBeacon->smartBeaconSetting, [](int index) {
                 currentBeacon->smartBeaconSetting = index;
+                saveConfig();
+            });
+        });
+        y += rowH;
+        row(y, rowH, "Eco Mode", currentBeacon->ecoMode == 2 ? "Board" : "Off", []() {       // no "GPS" option: its power is shared with LoRa
+            openChoice("Eco Mode", {"Disabled", "Board sleeps, Bluetooth off"}, currentBeacon->ecoMode == 2 ? 1 : 0, [](int index) {
+                currentBeacon->ecoMode = index == 1 ? 2 : 0;        // BLE: the main loop turns it on or off
                 saveConfig();
             });
         });
@@ -1326,9 +1347,9 @@ namespace EPAPER_UI {
         header("Bluetooth", true, SCREEN_CONFIG);
         const int rowH = 110;
         int y = HEADER_H + 10;
-        row(y, rowH, "Bluetooth (BLE)", onOff(bluetoothActive), []() {
-            askConfirm("Bluetooth", bluetoothActive ? "Turn Bluetooth off and restart?" : "Turn Bluetooth on and restart? The board does not sleep while it is on.", []() {
-                Config.bluetooth.active = !bluetoothActive;
+        row(y, rowH, "Bluetooth (BLE)", bluetoothLabel(), []() {
+            askConfirm("Bluetooth", Config.bluetooth.active ? "Turn Bluetooth off and restart?" : "Turn Bluetooth on and restart? The board does not sleep while it is on.", []() {
+                Config.bluetooth.active = !Config.bluetooth.active;
                 saveConfig();
                 restart("Bluetooth changed");
             });
@@ -2097,6 +2118,10 @@ namespace EPAPER_UI {
     void sleepIfPossible() {
         if (!asleep || bluetoothActive || operationDone || transmitFlag) return;
         if (MSG_Utils::hasMessagesToSend()) return;
+        if (currentBeacon->ecoMode != 2) {      // only the screen sleeps
+            delay(10);
+            return;
+        }
         if (lastUsbCheck == 0 || millis() - lastUsbCheck > 5000) {
             usbPresent      = T5S3_Board::usbConnected();
             lastUsbCheck    = millis();
@@ -2266,7 +2291,7 @@ namespace EPAPER_UI {
         }
         updateLive();
 
-        if (sleepTimes[sleepIndex] != 0 && !bluetoothActive && millis() - lastActivity > sleepTimes[sleepIndex] * 1000UL) goToSleep();
+        if (screenSleepTime() != 0 && !bluetoothActive && millis() - lastActivity > screenSleepTime() * 1000UL) goToSleep();
     }
 
 }

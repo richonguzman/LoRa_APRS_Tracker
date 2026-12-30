@@ -65,6 +65,7 @@
     #define GPS_TX              44
 
     //  OTHER
+    #define HAS_BOARD_SLEEP                 // ecoMode 2 of each beacon: board sleeps and BLE is off. The GPS stays on
     #define HAS_BQ27220                     // I2C fuel gauge, there is no battery ADC pin
     #define BOARD_I2C_SDA       39
     #define BOARD_I2C_SCL       40
