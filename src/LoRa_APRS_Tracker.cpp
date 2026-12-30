@@ -307,6 +307,9 @@ void loop() {
             refreshDisplayTime = millis();
         }
     }
+    #ifdef HELTEC_WIRELESS_TRACKER
+        POWER_Utils::checkVext();
+    #endif
     #ifdef HAS_EPAPER
         EPAPER_UI::sleepIfPossible();
     #endif

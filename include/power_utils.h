@@ -30,6 +30,14 @@
 
 namespace POWER_Utils {
 
+    #ifdef VEXT_CTRL
+        void    vext_ctrl_ON();
+        void    vext_ctrl_OFF();
+    #endif
+    #ifdef HELTEC_WIRELESS_TRACKER
+        void    checkVext();        // turns GPS and TFT off when nobody needs them
+    #endif
+
     #ifdef ADC_CTRL
         void    adc_ctrl_ON();
         void    adc_ctrl_OFF();

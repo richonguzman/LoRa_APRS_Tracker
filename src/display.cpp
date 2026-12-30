@@ -24,6 +24,7 @@
 #include "station_utils.h"
 #include "board_pinout.h"
 #include "display.h"
+#include "power_utils.h"
 #include "TimeLib.h"
 
 
@@ -88,6 +89,10 @@ extern Configuration    Config;
 extern Beacon           *currentBeacon;
 extern int              menuDisplay;
 extern bool             bluetoothConnected;
+#ifdef HELTEC_WIRELESS_TRACKER
+    extern bool         displayState;
+    extern uint32_t     displayTime;
+#endif
 
 const char* symbolArray[]     = { "[", ">", "j", "b", "<", "s", "u", "R", "v", "(", ";", "-", "k",
                                 "C", "a", "Y", "O", "'", "=", "y", "U", "p", "_", ")"};
@@ -104,6 +109,9 @@ const uint8_t *symbolsAPRS[]  = {runnerSymbol, carSymbol, jeepSymbol, bikeSymbol
 int         lastMenuDisplay         = 0;
 uint8_t     screenBrightness        = 1;    //from 1 to 255 to regulate brightness of screens
 bool        symbolAvailable         = true;
+#ifdef HAS_TFT
+    bool    tftIsReady              = false;    // false: without power or not initialized since it came back
+#endif
 
 extern logging::Logger logger;
 
@@ -236,6 +244,29 @@ extern logging::Logger logger;
 
 #if !defined(HAS_EPAPER) && !defined(HAS_SMALL_EPAPER)
 
+#ifdef HELTEC_WIRELESS_TRACKER
+    // VEXT powers GPS and TFT: without it the TFT loses its setup and has to be initialized again
+    void tftPowerOn() {
+        POWER_Utils::vext_ctrl_ON();
+        delay(20);
+        tft.init();
+        tft.setRotation(Config.display.turn180 ? 3 : 1);
+        tft.fillScreen(TFT_BLACK);
+        tftIsReady      = true;
+        displayState    = true;
+        displayTime     = millis();
+    }
+
+    void displayPowerOff() {        // to be used before turning VEXT off
+        displayToggle(false);
+        digitalWrite(TFT_CS, LOW);      // no current into the TFT through its pins
+        digitalWrite(TFT_DC, LOW);
+        digitalWrite(TFT_RST, LOW);     // and it stays in reset if VEXT comes back only for the GPS
+        tftIsReady      = false;
+        displayState    = false;
+    }
+#endif
+
 void displaySetup() {
     delay(500);
     STATION_Utils::loadIndex(2);    // Screen Brightness value
@@ -256,6 +287,7 @@ void displaySetup() {
         #else
             sprite.createSprite(160,80);
         #endif
+        tftIsReady = true;
     #else
         #ifdef OLED_DISPLAY_HAS_RST_PIN
             pinMode(OLED_RST, OUTPUT);
@@ -299,6 +331,9 @@ void displaySetup() {
 
 void displayToggle(bool toggle) {
     if (toggle) {
+        #ifdef HELTEC_WIRELESS_TRACKER
+            if (!tftIsReady) tftPowerOn();
+        #endif
         #ifdef HAS_TFT
             analogWrite(TFT_BL, screenBrightness);
         #elif !defined(HELTEC_WSL_V3_TNC)
@@ -377,7 +412,7 @@ void displayShow(const String& header, const String& line1, const String& line2,
                 }
             }
         #endif
-        sprite.pushSprite(0,0);
+        if (tftIsReady) sprite.pushSprite(0,0);
     #elif !defined(HELTEC_WSL_V3_TNC)
         const String* const lines[] = {&line1, &line2};
 
@@ -506,7 +541,7 @@ void displayShow(const String& header, const String& line1, const String& line2,
                     drawSymbol(symbol, true);
                 }
             }
-        sprite.pushSprite(0,0);
+        if (tftIsReady) sprite.pushSprite(0,0);
     #elif !defined(HELTEC_WSL_V3_TNC)
         const String* const lines[] = {&line1, &line2, &line3, &line4, &line5};
 

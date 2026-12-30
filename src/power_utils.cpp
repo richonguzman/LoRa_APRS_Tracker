@@ -79,11 +79,21 @@ bool    disableGPS;
 
 String  batteryChargeDischargeCurrent    = "";
 
+#ifdef HELTEC_WIRELESS_TRACKER
+    extern  int         menuDisplay;
+    extern  bool        displayState;
+    extern  uint32_t    displayTime;
+    bool    vextIsOn    = false;
+#endif
+
 
 namespace POWER_Utils {
 
     #ifdef VEXT_CTRL
         void vext_ctrl_ON() {
+            #ifdef HELTEC_WIRELESS_TRACKER
+                vextIsOn = true;
+            #endif
             #if defined(HELTEC_V3_GPS) || defined(HELTEC_V3_TNC) || defined(HELTEC_WIRELESS_TRACKER) || defined(HELTEC_WSL_V3_GPS_DISPLAY) || defined(HELTEC_WSL_V3_TNC)
                 digitalWrite(VEXT_CTRL, HIGH);
             #endif
@@ -93,6 +103,9 @@ namespace POWER_Utils {
         }
 
         void vext_ctrl_OFF() {
+            #ifdef HELTEC_WIRELESS_TRACKER
+                vextIsOn = false;
+            #endif
             #if defined(HELTEC_V3_GPS) || defined(HELTEC_V3_TNC) || defined(HELTEC_WIRELESS_TRACKER) || defined(HELTEC_WSL_V3_GPS_DISPLAY) || defined(HELTEC_WSL_V3_TNC)
                 digitalWrite(VEXT_CTRL, LOW);
             #endif
@@ -102,6 +115,16 @@ namespace POWER_Utils {
         }
     #endif
 
+
+    #ifdef HELTEC_WIRELESS_TRACKER
+        void checkVext() {
+            if (gpsIsActive || !vextIsOn) return;
+            // turned on with the button: wait until the user stops using it
+            if (displayState && (menuDisplay != 0 || millis() - displayTime < Config.display.timeout * 1000)) return;
+            displayPowerOff();
+            vext_ctrl_OFF();
+        }
+    #endif
 
     #ifdef ADC_CTRL
         void adc_ctrl_ON() {
@@ -244,9 +267,7 @@ namespace POWER_Utils {
                 PMU.disableALDO3();
             #endif
         #endif
-        #ifdef HELTEC_WIRELESS_TRACKER
-            vext_ctrl_OFF();
-        #endif
+        // HELTEC_WIRELESS_TRACKER: checkVext() turns VEXT off, it powers the TFT too
         #ifdef TTGO_T_DECK_PRO
             TDeckPro_Board::gpsPower(false);
         #endif

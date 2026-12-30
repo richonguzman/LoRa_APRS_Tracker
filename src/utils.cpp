@@ -139,6 +139,9 @@ namespace Utils {
 
     void wakeDisplay() {                                            // wake screen on Rx/Tx packets (EcoMode + wakeOnPacket only)
         if (!displayEcoMode || !Config.display.wakeOnPacket) return;
+        #ifdef HELTEC_WIRELESS_TRACKER
+            if (currentBeacon->ecoMode == 1) return;                // here only the button turns the screen on
+        #endif
         displayToggle(true);
         displayTime     = millis();
         displayState    = true;
