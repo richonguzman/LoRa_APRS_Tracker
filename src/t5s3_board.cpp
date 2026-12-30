@@ -26,6 +26,7 @@
 #include <Wire.h>
 #include "t5s3_board.h"
 #include "bq_power.h"
+#include "power_utils.h"
 #include "TimeLib.h"
 
 #define PCA9535_ADDR        0x20
@@ -49,6 +50,7 @@
 
 extern logging::Logger  logger;
 extern bool             operationDone;
+extern HardwareSerial   gpsSerial;
 
 uint16_t    pcaOutput       = 0;
 uint8_t     touchAddress    = 0;
@@ -307,8 +309,15 @@ namespace T5S3_Board {
         digitalWrite(RADIO_RST_PIN, LOW);
         gpio_hold_en((gpio_num_t)TOUCH_RST_PIN);
         gpio_hold_en((gpio_num_t)RADIO_RST_PIN);
-        gpio_deep_sleep_hold_en();
         pcaWrite(PCA_LORA_GPS_EN, false);
+        gpsSerial.end();
+        // GPS and LoRa have no power now
+        for (int pin : {GPS_RX, GPS_TX, RADIO_CS_PIN, RADIO_DIO1_PIN, RADIO_BUSY_PIN, RADIO_MISO_PIN}) POWER_Utils::disablePin(pin);
+        for (int pin : {RADIO_SCLK_PIN, RADIO_MOSI_PIN}) {      // SPI bus shared with the SD, that still has power: low and not selected
+            pinMode(pin, OUTPUT);
+            digitalWrite(pin, LOW);
+        }
+        gpio_deep_sleep_hold_en();
         esp_sleep_enable_ext0_wakeup((gpio_num_t)BOARD_BOOT_PIN, 0);
     }
 

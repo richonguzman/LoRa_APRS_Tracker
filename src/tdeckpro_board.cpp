@@ -29,6 +29,7 @@
 #include "tdeckpro_board.h"
 #include "tdeckpro_input.h"
 #include "bq_power.h"
+#include "power_utils.h"
 #include "gps_utils.h"
 
 #define DRV2605_ADDR        0x5A        // vibration driver, only in V1.1
@@ -281,6 +282,13 @@ namespace TDeckPro_Board {
             digitalWrite(pin, LOW);
             gpio_hold_en((gpio_num_t)pin);
         }
+        gpsSerial.end();
+        // GPS and LoRa have no power now
+        for (int pin : {GPS_RX, GPS_TX, RADIO_CS_PIN, RADIO_RST_PIN, RADIO_DIO1_PIN, RADIO_BUSY_PIN, RADIO_MISO_PIN}) POWER_Utils::disablePin(pin);
+        setOutput(RADIO_SCLK_PIN, LOW);         // SPI bus shared with e-paper and SD, that still have power: low and none of them selected
+        setOutput(RADIO_MOSI_PIN, LOW);
+        setOutput(EPD_CS, HIGH);
+        setOutput(BOARD_SDCARD_CS, HIGH);
         gpio_deep_sleep_hold_en();
         esp_sleep_enable_ext0_wakeup((gpio_num_t)BOARD_BOOT_PIN, 0);
     }

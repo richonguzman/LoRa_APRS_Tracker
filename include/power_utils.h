@@ -62,6 +62,12 @@ namespace POWER_Utils {
     bool begin(TwoWire &port);
     void setup();
 
+    /*  Before the deep sleep (prepareDeepSleep() of each board), all the digital pins stay as they are:
+     *  - module without power: disablePin(), a high level would feed it through its inputs
+     *  - module still with power: its pins in their inactive level
+     *  - enable pins: off and held   */
+    void disablePin(int pin);
+
     void lowerCpuFrequency();
     void shutdown();
 

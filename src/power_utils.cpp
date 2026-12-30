@@ -16,6 +16,7 @@
  * along with LoRa APRS Tracker. If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <driver/gpio.h>
 #include <SPI.h>
 #include "notification_utils.h"
 #include "configuration.h"
@@ -555,6 +556,16 @@ namespace POWER_Utils {
         #ifdef THINKNODE_M5
             ThinkNodeM5_Board::begin();
         #endif
+    }
+
+    void disablePin(int pin) {              // no input, output, pull-up or interrupt (as in LoRa_APRS_NRF52840_Tracker)
+        gpio_config_t config    = {};
+        config.pin_bit_mask     = 1ULL << pin;
+        config.mode             = GPIO_MODE_DISABLE;
+        config.pull_up_en       = GPIO_PULLUP_DISABLE;
+        config.pull_down_en     = GPIO_PULLDOWN_DISABLE;
+        config.intr_type        = GPIO_INTR_DISABLE;
+        gpio_config(&config);
     }
 
     void lowerCpuFrequency() {
